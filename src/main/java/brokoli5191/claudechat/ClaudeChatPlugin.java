@@ -2,6 +2,9 @@ package brokoli5191.claudechat;
 
 import brokoli5191.claudechat.config.ApiKeyLoader;
 import brokoli5191.claudechat.config.PluginConfig;
+import brokoli5191.claudechat.listener.ChatTriggerListener;
+import brokoli5191.claudechat.listener.MsgInterceptListener;
+import brokoli5191.claudechat.service.ChatService;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
@@ -27,6 +30,9 @@ public final class ClaudeChatPlugin extends JavaPlugin {
             }
         }
         reloadAll();
+        ChatService chat = new ChatService(this);
+        getServer().getPluginManager().registerEvents(new ChatTriggerListener(this, chat), this);
+        getServer().getPluginManager().registerEvents(new MsgInterceptListener(this, chat), this);
         getLogger().info("ClaudeChat " + getPluginMeta().getVersion() + " enabled.");
     }
 
