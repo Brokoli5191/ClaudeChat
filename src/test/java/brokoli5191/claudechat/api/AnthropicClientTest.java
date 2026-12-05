@@ -1,0 +1,441 @@
+package brokoli5191.claudechat.api;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import brokoli5191.claudechat.model.ChatTurn;
+import brokoli5191.claudechat.model.UsageRecord;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class AnthropicClientTest {
+
+    private static final String KEY = "sk-test-secret-key";
+    private static final UUID PLAYER = UUID.fromString("11111111-2222-3333-4444-555555555555");
+
+    record Scripted(int status, String body, Map<String, String> headers, long delayMs) {}
+
+    record Seen(Map<String, String> headers, JsonObject body) {}
+
+    private HttpServer server;
+    private final Deque<Scripted> script = new ArrayDeque<>();
+    private final List<Seen> seen = new CopyOnWriteArrayList<>();
+    private AnthropicClient.Settings settings;
+    private final List<String> warnings = new ArrayList<>();
+    private String key = KEY;
+    private AnthropicClient client;
+
+    @BeforeEach
+    void start() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(Executors.newCachedThreadPool());
+        server.createContext("/v1/messages", this::handle);
+        server.start();
+        settings = settings(true, Duration.ofSeconds(5));
+        client =
+                new AnthropicClient(
+                        HttpClient.newHttpClient(), () -> settings, () -> key, "salt", warnings::add);
+    }
+
+    @AfterEach
+    void stop() {
+        server.stop(0);
+    }
+
+    private AnthropicClient.Settings settings(boolean webSearch, Duration timeout) {
+        return new AnthropicClient.Settings(
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                "claude-haiku-5-5",
+                1024,
+                timeout,
+                "low",
+                webSearch,
+                2);
+    }
+
+    private void handle(HttpExchange ex) throws IOException {
+        byte[] in = ex.getRequestBody().readAllBytes();
+        Map<String, String> h = new java.util.HashMap<>();
+        ex.getRequestHeaders().forEach((k, v) -> h.put(k.toLowerCase(), v.get(0)));
+        seen.add(
+                new Seen(h, JsonParser.parseString(new String(in, StandardCharsets.UTF_8)).getAsJsonObject()));
+        Scripted s = script.poll();
+        if (s == null) s = new Scripted(500, "{}", Map.of(), 0);
+        if (s.delayMs() > 0) {
+            try {
+                Thread.sleep(s.delayMs());
+            } catch (InterruptedException ignored) {
+                // fall through
+            }
+        }
+        byte[] out = s.body().getBytes(StandardCharsets.UTF_8);
+        s.headers().forEach((k, v) -> ex.getResponseHeaders().add(k, v));
+        ex.getResponseHeaders().add("request-id", "req_test");
+        try {
+            ex.sendResponseHeaders(s.status(), out.length == 0 ? -1 : out.length);
+            if (out.length > 0) ex.getResponseBody().write(out);
+        } catch (IOException ignored) {
+            // client gave up (timeout test)
+        } finally {
+            ex.close();
+        }
+    }
+
+    private void respond(int status, String body) {
+        script.add(new Scripted(status, body, Map.of(), 0));
+    }
+
+    private static String ok(String stop, String... textBlocks) {
+        StringBuilder content = new StringBuilder("[");
+        for (int i = 0; i < textBlocks.length; i++) {
+            if (i > 0) content.append(',');
+            content.append("{\"type\":\"text\",\"text\":")
+                    .append(new com.google.gson.Gson().toJson(textBlocks[i]))
+                    .append('}');
+        }
+        content.append(']');
+        return "{\"content\":"
+                + content
+                + ",\"stop_reason\":\""
+                + stop
+                + "\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}";
+    }
+
+    private static String error(String type, String message) {
+        return "{\"type\":\"error\",\"error\":{\"type\":\""
+                + type
+                + "\",\"message\":\""
+                + message
+                + "\"}}";
+    }
+
+    private ApiResult call() throws Exception {
+        return call(List.of());
+    }
+
+    private ApiResult call(List<ChatTurn> history) throws Exception {
+        return client.send(new AnthropicClient.Request(PLAYER, "SYSTEM", history, "[mode: ANSWER]\nhi"))
+                .get(20, TimeUnit.SECONDS);
+    }
+
+    private static ApiResult.Failure failure(ApiResult r) {
+        return assertInstanceOf(ApiResult.Failure.class, r);
+    }
+
+    private static ApiResult.Success success(ApiResult r) {
+        return assertInstanceOf(ApiResult.Success.class, r);
+    }
+
+    // ---- request shape ----
+
+    @Test
+    void requestBodyFollowsSpec() throws Exception {
+        respond(200, ok("end_turn", "na"));
+        List<ChatTurn> history =
+                List.of(
+                        new ChatTurn("q1", "a1"),
+                        new ChatTurn("q2", null),
+                        new ChatTurn("", "a3"),
+                        new ChatTurn("q4", "a4"));
+        success(call(history));
+
+        Seen s = seen.get(0);
+        assertEquals(KEY, s.headers().get("x-api-key"));
+        assertEquals("2023-06-01", s.headers().get("anthropic-version"));
+        assertTrue(s.headers().get("content-type").startsWith("application/json"));
+
+        JsonObject b = s.body();
+        assertEquals("claude-haiku-5-5", b.get("model").getAsString());
+        assertEquals(1024, b.get("max_tokens").getAsInt());
+        assertEquals("disabled", b.getAsJsonObject("thinking").get("type").getAsString());
+        assertEquals("low", b.getAsJsonObject("output_config").get("effort").getAsString());
+        for (String forbidden : List.of("temperature", "top_p", "top_k")) {
+            assertFalse(b.has(forbidden), forbidden);
+        }
+        assertEquals(
+                AnthropicClient.hashUserId("salt", PLAYER),
+                b.getAsJsonObject("metadata").get("user_id").getAsString());
+        assertEquals(64, b.getAsJsonObject("metadata").get("user_id").getAsString().length());
+
+        JsonObject tool = b.getAsJsonArray("tools").get(0).getAsJsonObject();
+        assertEquals("web_search_20250305", tool.get("type").getAsString());
+        assertEquals("web_search", tool.get("name").getAsString());
+        assertEquals(2, tool.get("max_uses").getAsInt());
+
+        JsonObject system = b.getAsJsonArray("system").get(0).getAsJsonObject();
+        assertEquals("SYSTEM", system.get("text").getAsString());
+        assertEquals("ephemeral", system.getAsJsonObject("cache_control").get("type").getAsString());
+
+        JsonArray m = b.getAsJsonArray("messages");
+        assertEquals(5, m.size());
+        String[] roles = {"user", "assistant", "user", "assistant", "user"};
+        for (int i = 0; i < roles.length; i++) {
+            assertEquals(roles[i], m.get(i).getAsJsonObject().get("role").getAsString(), "index " + i);
+        }
+        assertEquals("q1", m.get(0).getAsJsonObject().get("content").getAsString());
+        assertEquals("a4", m.get(3).getAsJsonObject().get("content").getAsString());
+        assertEquals("[mode: ANSWER]\nhi", m.get(4).getAsJsonObject().get("content").getAsString());
+    }
+
+    @Test
+    void noToolWhenWebSearchDisabled() throws Exception {
+        settings = settings(false, Duration.ofSeconds(5));
+        respond(200, ok("end_turn", "na"));
+        success(call());
+        assertFalse(seen.get(0).body().has("tools"));
+    }
+
+    // ---- response parsing ----
+
+    @Test
+    void assemblesOnlyTextBlocksByType() throws Exception {
+        respond(
+                200,
+                """
+                {"content":[
+                  {"type":"thinking","thinking":"hmm","signature":"x"},
+                  {"type":"server_tool_use","id":"s1","name":"web_search","input":{"query":"q"}},
+                  {"type":"web_search_tool_result","tool_use_id":"s1","content":[{"type":"text","text":"LEAK"}]},
+                  {"type":"text","text":"auf hoehe 15","citations":[{"type":"web_search_result_location"}]},
+                  {"type":"text","text":"\\nbitte sehr"}
+                ],"stop_reason":"end_turn",
+                 "usage":{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":80,
+                          "cache_creation_input_tokens":7,"server_tool_use":{"web_search_requests":1}}}
+                """);
+        ApiResult.Success r = success(call());
+        assertEquals("auf hoehe 15\nbitte sehr", r.text());
+        assertFalse(r.localRefusal());
+        assertEquals("req_test", r.requestId());
+        assertEquals(new UsageRecord(100, 20, 80, 7, 1), r.usage());
+    }
+
+    @Test
+    void maxTokensDropsIncompleteLastLine() throws Exception {
+        respond(200, ok("max_tokens", "erste zeile\nzweite zeile\ndritte abgesch"));
+        ApiResult.Success r = success(call());
+        assertEquals("erste zeile\nzweite zeile", r.text());
+        assertFalse(r.localRefusal());
+    }
+
+    @Test
+    void maxTokensKeepsTextEndingWithNewline() throws Exception {
+        respond(200, ok("max_tokens", "komplett\n"));
+        assertEquals("komplett", success(call()).text());
+    }
+
+    @Test
+    void maxTokensWithNothingLeftUsesLocalRefusal() throws Exception {
+        respond(200, ok("max_tokens", "nur ein abgeschnittener satz"));
+        ApiResult.Success r = success(call());
+        assertTrue(r.localRefusal());
+    }
+
+    @Test
+    void pauseTurnUsesExistingTextWithoutContinuation() throws Exception {
+        respond(200, ok("pause_turn", "kurz"));
+        ApiResult.Success r = success(call());
+        assertEquals("kurz", r.text());
+        assertFalse(r.localRefusal());
+        assertEquals(1, seen.size());
+    }
+
+    @Test
+    void pauseTurnWithoutTextUsesLocalRefusal() throws Exception {
+        respond(
+                200,
+                "{\"content\":[{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}],"
+                        + "\"stop_reason\":\"pause_turn\",\"usage\":{}}");
+        assertTrue(success(call()).localRefusal());
+        assertEquals(1, seen.size());
+    }
+
+    @Test
+    void refusalStopReasonUsesLocalRefusal() throws Exception {
+        respond(200, ok("refusal", "sorry"));
+        ApiResult.Success r = success(call());
+        assertTrue(r.localRefusal());
+        assertEquals("", r.text());
+    }
+
+    @Test
+    void unknownStopReasonIsAnError() throws Exception {
+        respond(200, ok("tool_use", "x"));
+        assertEquals(ApiResult.Kind.BAD_RESPONSE, failure(call()).kind());
+    }
+
+    @Test
+    void emptyEndTurnUsesLocalRefusal() throws Exception {
+        respond(200, "{\"content\":[],\"stop_reason\":\"end_turn\"}");
+        assertTrue(success(call()).localRefusal());
+    }
+
+    // ---- errors ----
+
+    @Test
+    void status401IsInvalidKeyAndNeverLeaksTheKey() throws Exception {
+        respond(401, error("authentication_error", "invalid x-api-key " + KEY));
+        ApiResult.Failure f = failure(call());
+        assertEquals(ApiResult.Kind.INVALID_KEY, f.kind());
+        assertFalse(f.detail().contains(KEY));
+        assertEquals("req_test", f.requestId());
+    }
+
+    @Test
+    void missingKeyFailsWithoutRequest() throws Exception {
+        key = null;
+        assertEquals(ApiResult.Kind.NO_KEY, failure(call()).kind());
+        key = "  ";
+        assertEquals(ApiResult.Kind.NO_KEY, failure(call()).kind());
+        assertTrue(seen.isEmpty());
+    }
+
+    @Test
+    void status400CreditBalance() throws Exception {
+        respond(
+                400,
+                error("invalid_request_error", "Your credit balance is too low to access the API."));
+        assertEquals(ApiResult.Kind.NO_CREDIT, failure(call()).kind());
+        assertEquals(1, seen.size());
+    }
+
+    @Test
+    void status400ThinkingFallsBackToAdaptiveOnceAndSticks() throws Exception {
+        respond(400, error("invalid_request_error", "thinking: disabled is not supported"));
+        respond(200, ok("end_turn", "na"));
+        respond(200, ok("end_turn", "na"));
+        success(call());
+        assertEquals(2, seen.size());
+        assertEquals("disabled", seen.get(0).body().getAsJsonObject("thinking").get("type").getAsString());
+        assertEquals("adaptive", seen.get(1).body().getAsJsonObject("thinking").get("type").getAsString());
+        assertEquals("low", seen.get(1).body().getAsJsonObject("output_config").get("effort").getAsString());
+        assertEquals(1, warnings.size());
+        assertTrue(client.thinkingFallbackActive());
+
+        success(call());
+        assertEquals("adaptive", seen.get(2).body().getAsJsonObject("thinking").get("type").getAsString());
+        assertEquals(1, warnings.size());
+    }
+
+    @Test
+    void repeatedThinkingRejectionDoesNotLoop() throws Exception {
+        respond(400, error("invalid_request_error", "thinking is broken"));
+        respond(400, error("invalid_request_error", "thinking is still broken"));
+        assertEquals(ApiResult.Kind.BAD_REQUEST, failure(call()).kind());
+        assertEquals(2, seen.size());
+    }
+
+    @Test
+    void status400ToolDisablesWebSearchAndRetriesWithoutTool() throws Exception {
+        respond(400, error("invalid_request_error", "tools.0: web_search is not enabled for this organization"));
+        respond(200, ok("end_turn", "na"));
+        respond(200, ok("end_turn", "na"));
+        success(call());
+        assertTrue(seen.get(0).body().has("tools"));
+        assertFalse(seen.get(1).body().has("tools"));
+        assertEquals(1, warnings.size());
+        assertTrue(client.webSearchDisabledAtRuntime());
+        success(call());
+        assertFalse(seen.get(2).body().has("tools"));
+    }
+
+    @Test
+    void otherBadRequestIsReported() throws Exception {
+        respond(400, error("invalid_request_error", "messages: something odd"));
+        ApiResult.Failure f = failure(call());
+        assertEquals(ApiResult.Kind.BAD_REQUEST, f.kind());
+        assertEquals(1, seen.size());
+    }
+
+    @Test
+    void status429WithShortRetryAfterRetriesOnce() throws Exception {
+        script.add(new Scripted(429, error("rate_limit_error", "slow down"), Map.of("retry-after", "0"), 0));
+        respond(200, ok("end_turn", "na"));
+        success(call());
+        assertEquals(2, seen.size());
+    }
+
+    @Test
+    void status429IsRetriedAtMostOnce() throws Exception {
+        for (int i = 0; i < 3; i++) {
+            script.add(new Scripted(429, error("rate_limit_error", "slow down"), Map.of("retry-after", "0"), 0));
+        }
+        assertEquals(ApiResult.Kind.RATE_LIMITED, failure(call()).kind());
+        assertEquals(2, seen.size());
+    }
+
+    @Test
+    void status429WithLongOrMissingRetryAfterDoesNotRetry() throws Exception {
+        script.add(new Scripted(429, error("rate_limit_error", "x"), Map.of("retry-after", "30"), 0));
+        assertEquals(ApiResult.Kind.RATE_LIMITED, failure(call()).kind());
+        script.add(new Scripted(429, error("rate_limit_error", "x"), Map.of(), 0));
+        assertEquals(ApiResult.Kind.RATE_LIMITED, failure(call()).kind());
+        assertEquals(2, seen.size());
+    }
+
+    @Test
+    void status529And5xxAreOverloaded() throws Exception {
+        respond(529, error("overloaded_error", "Overloaded"));
+        assertEquals(ApiResult.Kind.OVERLOADED, failure(call()).kind());
+        respond(500, error("api_error", "boom"));
+        assertEquals(ApiResult.Kind.OVERLOADED, failure(call()).kind());
+        respond(503, "");
+        assertEquals(ApiResult.Kind.OVERLOADED, failure(call()).kind());
+    }
+
+    @Test
+    void timeoutIsReported() throws Exception {
+        settings = settings(true, Duration.ofMillis(300));
+        script.add(new Scripted(200, ok("end_turn", "na"), Map.of(), 2000));
+        assertEquals(ApiResult.Kind.TIMEOUT, failure(call()).kind());
+    }
+
+    @Test
+    void connectionFailureIsNetwork() throws Exception {
+        int port = server.getAddress().getPort();
+        server.stop(0);
+        settings =
+                new AnthropicClient.Settings(
+                        "http://127.0.0.1:" + port, "m", 10, Duration.ofSeconds(2), "low", false, 2);
+        ApiResult.Failure f = failure(call());
+        assertTrue(f.kind() == ApiResult.Kind.NETWORK || f.kind() == ApiResult.Kind.TIMEOUT);
+        assertFalse(f.detail().contains(KEY));
+    }
+
+    @Test
+    void brokenJsonIsBadResponse() throws Exception {
+        respond(200, "{\"content\": [ {oops");
+        assertEquals(ApiResult.Kind.BAD_RESPONSE, failure(call()).kind());
+        respond(200, "[1,2,3]");
+        assertEquals(ApiResult.Kind.BAD_RESPONSE, failure(call()).kind());
+        respond(200, "");
+        assertEquals(ApiResult.Kind.BAD_RESPONSE, failure(call()).kind());
+    }
+
+    @Test
+    void oversizedResponseIsCutAndRejected() throws Exception {
+        String huge = "x".repeat(AnthropicClient.MAX_RESPONSE_BYTES + 1000);
+        respond(200, ok("end_turn", huge));
+        // Depending on timing the cut-off body is either invalid JSON or an aborted transfer.
+        ApiResult.Kind kind = failure(call()).kind();
+        assertTrue(kind == ApiResult.Kind.BAD_RESPONSE || kind == ApiResult.Kind.NETWORK, kind.name());
+    }
+}

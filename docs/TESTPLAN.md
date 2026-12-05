@@ -26,6 +26,12 @@ Checks that need a real Minecraft client or a live server. Tick them manually. E
 - [ ] A custom `chat-format.public` with `&#ff8800` and `&l`/`&r` is shown correctly after `plugins/ClaudeChat/config.yml` edit and restart. An invalid format logs one warning and falls back to the default.
 - [ ] A non-empty `chat-format.whisper-incoming` / `whisper-outgoing` replaces the vanilla whisper look.
 ## Phase 4: API
+- [ ] With a real key (`ANTHROPIC_API_KEY` or `plugins/ClaudeChat/api-key.txt`), "hey claude wie bekomm ich diamanten" gets a real reply in persona style (short, lowercase, 1-3 lines), public and via `/msg Claude`.
+- [ ] Without a key, the requester gets the grey offline notice and the log has one clear error, no stack trace.
+- [ ] With a wrong key, the requester gets the grey offline notice and the log shows `INVALID_KEY` without the key.
+- [ ] A reply that sounds like an assistant refusal never reaches the chat, a line from `refusals.txt` appears instead.
+- [ ] `plugins/ClaudeChat/salt` exists after the first start and keeps its content across restarts.
+- [ ] If the API rejects thinking settings or the web search tool, the log shows one warning and later requests still work.
 ## Phase 5: Gedächtnis
 ## Phase 6: Laune und Ereignisse
 ## Phase 7: Limits

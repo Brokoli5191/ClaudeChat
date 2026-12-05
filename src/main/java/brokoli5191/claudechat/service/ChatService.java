@@ -1,7 +1,11 @@
 package brokoli5191.claudechat.service;
 
 import brokoli5191.claudechat.ClaudeChatPlugin;
+import brokoli5191.claudechat.api.AnthropicClient;
+import brokoli5191.claudechat.api.ApiResult;
 import brokoli5191.claudechat.config.PluginConfig;
+import brokoli5191.claudechat.config.SaltStore;
+import brokoli5191.claudechat.mood.Mode;
 import brokoli5191.claudechat.format.ChatTemplate;
 import brokoli5191.claudechat.format.ReplyFormatter;
 import brokoli5191.claudechat.model.Channel;
@@ -10,6 +14,7 @@ import brokoli5191.claudechat.output.Humanizer;
 import brokoli5191.claudechat.output.OutputSplitter;
 import brokoli5191.claudechat.output.ReplyDispatcher;
 import brokoli5191.claudechat.output.RoleBreakDetector;
+import java.net.http.HttpClient;
 import java.util.List;
 import java.util.Random;
 import net.kyori.adventure.text.Component;
@@ -19,12 +24,13 @@ import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 /**
- * Entry point for every addressed message. Until the API client exists (phase 4) it answers with
- * a fixed three-line dummy reply, but sends it through the real output pipeline.
+ * Entry point for every addressed message: asks the API and sends the reply through the output
+ * pipeline. Mood, memory and limits (phases 5 to 7) are not wired in yet, so every request is an
+ * ANSWER without history.
  */
 public final class ChatService {
 
-    static final String DUMMY_REPLY = "na\nwarte kurz\nokay";
+    private static final String FALLBACK_REFUSAL = "na";
 
     private static final String DEFAULT_PUBLIC = "&7[&cAI&7] &f{name}&7: &f{message}";
 
@@ -42,6 +48,7 @@ public final class ChatService {
     private final Random random = new Random();
     private final ReplyFormatter formatter = new ReplyFormatter();
     private final ReplyDispatcher dispatcher;
+    private final AnthropicClient client;
     private Output output;
 
     public ChatService(ClaudeChatPlugin plugin) {
@@ -52,11 +59,93 @@ public final class ChatService {
                         id -> Bukkit.getPlayer(id) != null,
                         this::send,
                         () -> plugin.pluginConfig().output());
+        this.client =
+                new AnthropicClient(
+                        HttpClient.newHttpClient(),
+                        () -> AnthropicClient.Settings.from(plugin.pluginConfig()),
+                        () -> plugin.apiKey().key().orElse(null),
+                        loadSalt(),
+                        plugin.getLogger()::warning);
+    }
+
+    private String loadSalt() {
+        try {
+            return SaltStore.loadOrCreate(plugin.getDataFolder().toPath().resolve("salt"));
+        } catch (java.io.IOException e) {
+            plugin.getLogger()
+                    .warning("Could not persist the user-id salt (" + e.getMessage() + "). Using a temporary one.");
+            return java.util.UUID.randomUUID().toString();
+        }
     }
 
     /** Safe to call from any thread. */
     public void handle(ClaudeRequest request) {
-        Bukkit.getScheduler().runTask(plugin, () -> reply(request, DUMMY_REPLY));
+        String userTurn =
+                PromptBuilder.buildUserTurn(
+                        new PromptBuilder.Turn(
+                                Mode.ANSWER,
+                                0,
+                                List.of(),
+                                List.of(),
+                                null,
+                                request.playerName(),
+                                request.channel(),
+                                request.text()));
+        client.send(
+                        new AnthropicClient.Request(
+                                request.playerId(), plugin.systemPrompt(), List.of(), userTurn))
+                .whenComplete(
+                        (result, error) ->
+                                Bukkit.getScheduler()
+                                        .runTask(plugin, () -> complete(request, result, error)));
+    }
+
+    /** Main thread only. */
+    private void complete(ClaudeRequest request, ApiResult result, Throwable error) {
+        if (error != null || result == null) {
+            plugin.getLogger().warning("API request failed unexpectedly: " + error);
+            systemMessage(request, plugin.pluginConfig().messages().error());
+            return;
+        }
+        switch (result) {
+            case ApiResult.Success ok -> {
+                String text = ok.text();
+                boolean refuse = ok.localRefusal();
+                if (!refuse && output().roleBreak().matches(text)) {
+                    plugin.getLogger()
+                            .fine("Role break in reply, request " + ok.requestId() + ". Replaced.");
+                    refuse = true;
+                }
+                reply(request, refuse ? plugin.refusals().next(FALLBACK_REFUSAL) : text);
+            }
+            case ApiResult.Failure f -> {
+                plugin.getLogger()
+                        .warning(
+                                "API call failed: "
+                                        + f.kind()
+                                        + " ("
+                                        + f.detail()
+                                        + ")"
+                                        + (f.requestId() == null ? "" : ", request " + f.requestId()));
+                systemMessage(request, playerMessage(f.kind()));
+            }
+        }
+    }
+
+    private String playerMessage(ApiResult.Kind kind) {
+        PluginConfig.Messages m = plugin.pluginConfig().messages();
+        return switch (kind) {
+            case NO_KEY, INVALID_KEY -> m.offline();
+            case NO_CREDIT -> m.budget();
+            case RATE_LIMITED, OVERLOADED -> m.busy();
+            default -> m.error();
+        };
+    }
+
+    /** Operational notice, grey, only to the requesting player (spec 2.4). */
+    private void systemMessage(ClaudeRequest request, String text) {
+        Player player = Bukkit.getPlayer(request.playerId());
+        if (player != null) player.sendMessage(Component.text(text, NamedTextColor.GRAY));
     }
 
     /** Main thread only. Runs a raw model reply through splitter and humanizer and queues it. */

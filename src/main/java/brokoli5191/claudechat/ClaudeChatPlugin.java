@@ -4,12 +4,17 @@ import brokoli5191.claudechat.config.ApiKeyLoader;
 import brokoli5191.claudechat.config.PluginConfig;
 import brokoli5191.claudechat.listener.ChatTriggerListener;
 import brokoli5191.claudechat.listener.MsgInterceptListener;
+import brokoli5191.claudechat.mood.LinePool;
+import brokoli5191.claudechat.service.PromptBuilder;
 import brokoli5191.claudechat.service.ChatService;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Random;
+import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -21,6 +26,8 @@ public final class ClaudeChatPlugin extends JavaPlugin {
 
     private volatile PluginConfig pluginConfig;
     private volatile ApiKeyLoader.Result apiKey;
+    private volatile String systemPrompt = "";
+    private volatile LinePool refusals = new LinePool(List.of(), new Random());
 
     @Override
     public void onEnable() {
@@ -48,6 +55,8 @@ public final class ClaudeChatPlugin extends JavaPlugin {
         }
         pluginConfig = PluginConfig.from(getConfig(), defaults);
 
+        loadPromptFiles();
+
         apiKey = ApiKeyLoader.load(System::getenv, getDataFolder().toPath());
         if (apiKey.present()) {
             getLogger().info("API key loaded from " + apiKey.source().orElseThrow() + ".");
@@ -61,6 +70,47 @@ public final class ClaudeChatPlugin extends JavaPlugin {
                                     + ApiKeyLoader.FILE_NAME
                                     + ".");
         }
+    }
+
+    /** Reads persona.md, knowledge.md and refusals.txt from the plugin folder. */
+    private void loadPromptFiles() {
+        Path dir = getDataFolder().toPath();
+        String persona = readText(dir.resolve("persona.md"));
+        String knowledge = readText(dir.resolve("knowledge.md"));
+        int bytes = persona.getBytes(StandardCharsets.UTF_8).length
+                + knowledge.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes >= PromptBuilder.SIZE_WARNING_BYTES) {
+            getLogger()
+                    .warning(
+                            "persona.md and knowledge.md together are "
+                                    + bytes / 1024
+                                    + " KB. Large prompts cost more per request.");
+        }
+        systemPrompt =
+                PromptBuilder.buildSystem(
+                        pluginConfig.systemPrompt(), Bukkit.getMinecraftVersion(), persona, knowledge);
+        try {
+            refusals = LinePool.load(dir.resolve("refusals.txt"), new Random());
+        } catch (java.io.IOException e) {
+            getLogger().warning("Could not read refusals.txt: " + e.getMessage());
+        }
+    }
+
+    private String readText(Path file) {
+        try {
+            return Files.readString(file, StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            getLogger().warning("Could not read " + file.getFileName() + ": " + e.getMessage());
+            return "";
+        }
+    }
+
+    public String systemPrompt() {
+        return systemPrompt;
+    }
+
+    public LinePool refusals() {
+        return refusals;
     }
 
     public PluginConfig pluginConfig() {
