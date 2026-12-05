@@ -115,6 +115,8 @@ python3 tools/e2e/run_e2e.py
 
 Das Skript startet einen lokalen Mock der Anthropic-API (`tools/e2e/mock_anthropic.py`), startet `./gradlew runServer` zweimal (`api.base-url` zeigt auf den Mock, der Key ist ein Dummy in `api-key.txt`, `ANTHROPIC_API_KEY` wird nie gesetzt) und steuert das Plugin über `/claudechat simulate <name> <public|private> <text>` (nur Konsole). Geprüft werden: Dateien beim ersten Start, Moduswahl (ANSWER, REFUSE, PLEAD, `<<yield>>`, DERAIL, REDIRECT mit Folgeanfrage), der Request-Body am Mock (Modell, thinking disabled, effort low, keine Sampling-Parameter, Websuche, cache_control, user-Turn am Ende), die verzögerte mehrzeilige Ausgabe, Fehlerfälle (529, 401, Rollenausfall), `/claudechat reload` mit neuem und falschem Key und mit kaputter config, der Verlauf in `history.db` nach dem Neustart und die `outcome`-Spalte samt Migration einer alten Datenbank. Serverlogs landen in `run/e2e-boot-1.log` und `run/e2e-boot-2.log`. Aufruf und Optionen stehen im Kopf von `tools/e2e/run_e2e.py`. Dauer rund drei bis vier Minuten, Exit-Code 0 heißt alles bestanden.
 
+Für ein veröffentlichtes Jar: `python3 tools/e2e/run_e2e.py --server-dir DIR` (frischer Paper-Ordner mit `paper.jar` und nur dem Release-Jar in `plugins/`; das Skript startet dort `java -jar paper.jar nogui`).
+
 ### Headless-Bot (mineflayer)
 
 Nicht durchgeführt. Die aktuelle mineflayer-Version (4.39.0, Stand September 2026) kennt mit `minecraft-data` 3.119.0 Minecraft bis 26.1, nicht 26.3. Ein eigenes Protokoll wird nicht gebaut. Die Punkte unten bleiben manuell:

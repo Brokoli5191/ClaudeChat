@@ -8,12 +8,17 @@ log, the request bodies seen by the mock, the delayed multi-line output, history
 restart and /claudechat reload with a new key.
 
 Usage (from the repo root):  python3 tools/e2e/run_e2e.py
+Standalone mode for a released jar (fresh Paper dir with paper.jar-style server jar and the plugin jar in
+plugins/, nothing from the build is used):
+  python3 tools/e2e/run_e2e.py --server-dir DIR [--server-jar paper.jar]
+DIR/plugins/ClaudeChat is reset, the server is started with  java -jar <server-jar> nogui  inside DIR.
 Never sets ANTHROPIC_API_KEY. Needs JDK 25 and network access for Gradle and the Paper download
 (cached in run/ after the first run). Takes about 3 to 4 minutes. Exit code 0 means all checks passed.
 """
 import json
 import os
 import re
+import argparse
 import shutil
 import sqlite3
 import subprocess
@@ -29,6 +34,7 @@ import mock_anthropic  # noqa: E402
 ROOT = HERE.parent.parent
 RUN = ROOT / "run"
 PLUGIN_DIR = RUN / "plugins" / "ClaudeChat"
+STANDALONE_JAR = None  # set by --server-dir
 BUNDLED_CONFIG = ROOT / "src" / "main" / "resources" / "config.yml"
 DUMMY_KEY_ONE = "sk-test-ONE"
 DUMMY_KEY_TWO = "sk-test-TWO"
@@ -49,9 +55,14 @@ class Server:
     def __init__(self, label):
         self.logfile = open(RUN / ("e2e-%s.log" % label.replace(" ", "-")), "w", encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+        if STANDALONE_JAR is not None:
+            cmd, cwd = [str(Path(os.environ.get("JAVA_HOME", "/usr/lib/jvm/java-25-openjdk-amd64")) / "bin" / "java"),
+                        "-jar", str(STANDALONE_JAR), "nogui"], RUN
+        else:
+            cmd, cwd = ["./gradlew", "runServer", "--console=plain", "-q"], ROOT
         self.proc = subprocess.Popen(
-            ["./gradlew", "runServer", "--console=plain", "-q"],
-            cwd=ROOT,
+            cmd,
+            cwd=cwd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -197,6 +208,19 @@ def reload_cfg(srv):
 
 
 def main():
+    global RUN, PLUGIN_DIR, STANDALONE_JAR
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--server-dir", help="standalone mode: run a server jar in this existing directory instead of ./gradlew runServer")
+    ap.add_argument("--server-jar", default="paper.jar", help="server jar inside --server-dir (default paper.jar)")
+    args = ap.parse_args()
+    if args.server_dir:
+        RUN = Path(args.server_dir).resolve()
+        STANDALONE_JAR = RUN / args.server_jar
+        PLUGIN_DIR = RUN / "plugins" / "ClaudeChat"
+        if not STANDALONE_JAR.is_file() or not list((RUN / "plugins").glob("*.jar")):
+            print("need %s and a plugin jar in %s" % (STANDALONE_JAR, RUN / "plugins"))
+            return 2
+        print("standalone: %s, plugins: %s" % (STANDALONE_JAR.name, [j.name for j in (RUN / "plugins").glob("*.jar")]))
     server, state, port = mock_anthropic.start(0)
     print("mock Anthropic API on 127.0.0.1:%d" % port)
     prepare_dirs()
