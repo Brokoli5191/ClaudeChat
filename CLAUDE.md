@@ -18,17 +18,16 @@ Paper plugin (Minecraft 26.3, Java 25) that puts Claude into the server chat as 
 - Smoke test: `./gradlew runServer` in the background (`run/eula.txt` with `eula=true`), watch the log for `Done (` and for stack traces mentioning `brokoli5191`, then stop the server. Max 4 minutes.
 
 ## Workflow
-- Work through the phases in `docs/SPEC.md` section 14 in order. One commit per phase (English, Conventional Commits) on the session branch. Never push to `main`.
+- Work through the phases in `docs/SPEC.md` section 14 in order. One commit per phase (English, Conventional Commits) on the session branch. Push to `main` only in the release step below.
 - A phase is done when `./gradlew build` is green and its automated acceptance passes. Client-only checks go into `docs/TESTPLAN.md` as a checklist.
 - Code, comments, logs: English. Player-facing messages: German, configurable.
 - No MockBukkit. Keep Bukkit behind small interfaces so logic classes are unit-testable.
-- Never create or modify anything under `.github/workflows/`. The release workflow is supplied and the session may lack permission to push workflow changes.
+- `.github/workflows/release.yml` builds and publishes releases (see Release). Change it only when the release process itself changes.
 
-## Release (only after phase 9 passed review)
-- The cloud GitHub proxy rejects tag pushes and `gh pr`/`gh release` subcommands that use GraphQL. Use the REST API via `gh api` only.
-- Push the session branch, then create a **pre-release** `v0.1.0` that points at its HEAD:
-  `gh api repos/OWNER/REPO/releases -f tag_name=v0.1.0 -f target_commitish=BRANCH -f name="ClaudeChat v0.1.0" -F prerelease=true -f body="..."`
-  Take OWNER/REPO from the path of `git remote get-url origin`. Don't use `{owner}/{repo}` placeholders or `gh repo view`.
-- The release body lists what was built and states that the in-game checks in `docs/TESTPLAN.md` are still open.
-- `.github/workflows/release.yml` then builds the jar on GitHub Actions and attaches it. Poll `gh api repos/OWNER/REPO/releases/tags/v0.1.0` until the asset `ClaudeChat-0.1.0.jar` appears (max 10 minutes). If the workflow fails, read the run via `gh api repos/OWNER/REPO/actions/runs` and report.
-- If creating the release returns 403, stop and report. The user will click "Draft a new release" on GitHub instead. The workflow runs either way.
+## Release (only after the current phase passed review)
+- Releases come from `.github/workflows/release.yml`, which runs on every push to `main` and on manual `workflow_dispatch`. Don't create releases via `gh api .../releases`: this cloud session gets a 403 for that.
+- The cloud GitHub proxy rejects tag pushes and `gh pr`/`gh release` subcommands that use GraphQL. Use the REST API via `gh api` only. Take OWNER/REPO from the path of `git remote get-url origin`. Don't use `{owner}/{repo}` placeholders or `gh repo view`.
+- To release: set `version=X.Y.Z` (no `-SNAPSHOT`) in `gradle.properties`, commit it on the session branch, push the session branch, then `git push origin HEAD:main`.
+- What the workflow does: it reads the `version=` line from `gradle.properties`. A `SNAPSHOT` version ends the job successfully without a release. Otherwise it runs `./gradlew build -Pversion=$VERSION`. If release `vX.Y.Z` already exists, the job ends without error. Otherwise it creates the pre-release `vX.Y.Z` with `build/libs/ClaudeChat-X.Y.Z.jar`, generated release notes, and the pushed commit as target.
+- Watch the run with `gh api "repos/OWNER/REPO/actions/runs?branch=main"`, then poll `gh api repos/OWNER/REPO/releases/tags/vX.Y.Z` until the asset `ClaudeChat-X.Y.Z.jar` appears (max 10 minutes). If the run fails, read it via `gh api repos/OWNER/REPO/actions/runs/RUN_ID/jobs` and `gh api repos/OWNER/REPO/actions/jobs/JOB_ID/logs`, fix the cause, and push again.
+- The in-game checks in `docs/TESTPLAN.md` stay open until someone runs them on a real server with a real key.
