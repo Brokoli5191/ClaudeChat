@@ -220,4 +220,35 @@ class MoodServiceTest {
         assertEquals(
                 Mode.ANSWER, service(new Scripted(0.0), List.of(), off).decide(P, "Max", "q").mode());
     }
+
+    @Test
+    void restoreUndoesAttemptCountAndRedirectFlag() {
+        // Refuse, then a plead attempt that is rolled back.
+        MoodService s = service(new Scripted(0.05), List.of());
+        assertEquals(Mode.REFUSE, s.decide(P, "Max", "q").mode());
+        var saved = s.checkpoint(P);
+        assertEquals(Mode.PLEAD, s.decide(P, "Max", "bitte").mode());
+        assertEquals(1, s.snapshot().get(0).sulkAttempts());
+        s.restore(P, saved);
+        assertEquals(0, s.snapshot().get(0).sulkAttempts());
+        assertEquals(1, s.decide(P, "Max", "bitte").attempt());
+
+        // The redirect flag comes back too.
+        MoodService r = service(new Scripted(0.20, 0.1), List.of("_Sanax"));
+        assertEquals(Mode.REDIRECT, r.decide(P, "Max", "q").mode());
+        var beforeAnswer = r.checkpoint(P);
+        assertEquals(Mode.ANSWER, r.decide(P, "Max", "q2").mode());
+        assertFalse(r.snapshot().stream().anyMatch(MoodService.PlayerState::redirected));
+        r.restore(P, beforeAnswer);
+        assertTrue(r.snapshot().get(0).redirected());
+    }
+
+    @Test
+    void restoreOfAnEmptyCheckpointForgetsTheNewState() {
+        MoodService s = service(new Scripted(0.05), List.of());
+        var empty = s.checkpoint(P);
+        assertEquals(Mode.REFUSE, s.decide(P, "Max", "q").mode());
+        s.restore(P, empty);
+        assertTrue(s.snapshot().isEmpty());
+    }
 }

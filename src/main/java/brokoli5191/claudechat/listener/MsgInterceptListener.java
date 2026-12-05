@@ -21,8 +21,6 @@ import org.bukkit.event.player.PlayerQuitEvent;
 /** Private trigger: /msg Claude and, while it applies, /r. Console and command blocks never get here. */
 public final class MsgInterceptListener implements Listener {
 
-    static final String USAGE = "Verwendung: /msg Claude <Nachricht>";
-
     private final ClaudeChatPlugin plugin;
     private final ChatService chat;
     private final WhisperTracker tracker = new WhisperTracker(Clock.systemUTC());
@@ -54,7 +52,7 @@ public final class MsgInterceptListener implements Listener {
 
         event.setCancelled(true);
         if (cmd.message().isEmpty()) {
-            p.sendMessage(Component.text(USAGE, NamedTextColor.GRAY));
+            p.sendMessage(Component.text(plugin.pluginConfig().messages().msgUsage(), NamedTextColor.GRAY));
             return;
         }
         tracker.markClaude(p.getUniqueId());

@@ -1,6 +1,11 @@
 package brokoli5191.claudechat.command;
 
 import brokoli5191.claudechat.ClaudeChatPlugin;
+import brokoli5191.claudechat.api.AnthropicClient;
+import brokoli5191.claudechat.model.Channel;
+import brokoli5191.claudechat.model.ClaudeRequest;
+import brokoli5191.claudechat.service.BukkitChatHost;
+import brokoli5191.claudechat.service.ChannelContext;
 import brokoli5191.claudechat.mood.Mode;
 import brokoli5191.claudechat.mood.MoodService;
 import brokoli5191.claudechat.service.ChatService;
@@ -25,6 +30,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Player;
 
 /** {@code /claudechat} (spec 10), registered through Brigadier. All output is grey and German. */
@@ -36,6 +42,9 @@ public final class ClaudeChatCommand {
 
     private final ClaudeChatPlugin plugin;
     private final ChatService chat;
+    private final AnthropicClient client;
+    private final ChannelContext context;
+    private final BukkitChatHost host;
     private final MemoryService memory;
     private final MoodService mood;
     private final DiagnosticsService diagnostics;
@@ -43,11 +52,17 @@ public final class ClaudeChatCommand {
     public ClaudeChatCommand(
             ClaudeChatPlugin plugin,
             ChatService chat,
+            AnthropicClient client,
             MemoryService memory,
             MoodService mood,
-            DiagnosticsService diagnostics) {
+            DiagnosticsService diagnostics,
+            ChannelContext context,
+            BukkitChatHost host) {
         this.plugin = plugin;
         this.chat = chat;
+        this.client = client;
+        this.context = context;
+        this.host = host;
         this.memory = memory;
         this.mood = mood;
         this.diagnostics = diagnostics;
@@ -116,7 +131,63 @@ public final class ClaudeChatCommand {
                                                                         this::unblock))))
                 .then(literal("mood", ADMIN).executes(c -> run(c.getSource(), this::mood)))
                 .then(literal("reload", ADMIN).executes(c -> run(c.getSource(), this::reload)))
-                .then(literal("debug", ADMIN).executes(c -> run(c.getSource(), this::debug)));
+                .then(literal("debug", ADMIN).executes(c -> run(c.getSource(), this::debug)))
+                .then(simulate());
+    }
+
+    /**
+     * {@code /claudechat simulate <name> <public|private> <text>}: sends a request of a made-up
+     * player through the whole pipeline. For end-to-end checks from the server console only.
+     */
+    private LiteralArgumentBuilder<CommandSourceStack> simulate() {
+        SuggestionProvider<CommandSourceStack> channels =
+                (ctx, b) -> {
+                    suggest(b, "public");
+                    suggest(b, "private");
+                    return b.buildFuture();
+                };
+        return Commands.literal("simulate")
+                .requires(s -> s.getSender() instanceof ConsoleCommandSender)
+                .then(
+                        Commands.argument("name", StringArgumentType.word())
+                                .then(
+                                        Commands.argument("channel", StringArgumentType.word())
+                                                .suggests(channels)
+                                                .then(
+                                                        Commands.argument(
+                                                                        "text",
+                                                                        StringArgumentType.greedyString())
+                                                                .executes(
+                                                                        c ->
+                                                                                simulate(
+                                                                                        c.getSource(),
+                                                                                        StringArgumentType.getString(c, "name"),
+                                                                                        StringArgumentType.getString(c, "channel"),
+                                                                                        StringArgumentType.getString(c, "text"))))));
+    }
+
+    private int simulate(CommandSourceStack source, String name, String channelName, String text) {
+        CommandSender sender = source.getSender();
+        if (!(sender instanceof ConsoleCommandSender)) {
+            send(sender, "Nur von der Konsole.");
+            return Command.SINGLE_SUCCESS;
+        }
+        Channel channel;
+        switch (channelName.toLowerCase(Locale.ROOT)) {
+            case "public" -> channel = Channel.PUBLIC;
+            case "private" -> channel = Channel.PRIVATE;
+            default -> {
+                send(sender, "Kanal muss public oder private sein.");
+                return Command.SINGLE_SUCCESS;
+            }
+        }
+        UUID id = host.registerSimulated(name, sender);
+        plugin.getLogger()
+                .info("[simulate] " + name + " (" + channel.name().toLowerCase(Locale.ROOT) + "): " + text);
+        chat.handle(new ClaudeRequest(id, name, text, channel));
+        // A real chat line enters the public context after the request, see ChatTriggerListener.
+        if (channel == Channel.PUBLIC) context.add(name, text);
+        return Command.SINGLE_SUCCESS;
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> literal(String name, String perm) {
@@ -197,7 +268,6 @@ public final class ClaudeChatCommand {
         var cfg = plugin.pluginConfig();
         var key = plugin.apiKey();
         var usage = chat.usage();
-        var client = chat.client();
         List<String> errors = diagnostics.lastErrors();
         String search =
                 !cfg.webSearch().enabled()
@@ -368,20 +438,30 @@ public final class ClaudeChatCommand {
     }
 
     private void reload(CommandSender sender) {
-        try {
-            plugin.reloadAll();
-        } catch (RuntimeException e) {
-            plugin.getLogger().warning("Reload failed, keeping the old settings: " + e);
-            send(sender, "Reload fehlgeschlagen, die alten Einstellungen bleiben aktiv (siehe Serverlog).");
-            return;
-        }
-        var key = plugin.apiKey();
-        send(
-                sender,
-                "ClaudeChat neu geladen: config, persona.md, knowledge.md, refusals.txt, redirects.txt.",
-                key.present()
-                        ? "Key: vorhanden (" + key.source().orElseThrow().name().toLowerCase(Locale.ROOT) + ")"
-                        : "Key: fehlt (" + key.problem().orElse("unbekannt") + ")");
+        plugin.reloadAsync(
+                result -> {
+                    if (result.alreadyRunning()) {
+                        send(sender, "Ein Reload läuft schon.");
+                        return;
+                    }
+                    if (!result.ok()) {
+                        plugin.getLogger()
+                                .warning("Reload failed, keeping the old settings: " + result.error());
+                        send(
+                                sender,
+                                "Reload fehlgeschlagen, die alten Einstellungen bleiben aktiv (siehe Serverlog).");
+                        return;
+                    }
+                    var key = plugin.apiKey();
+                    send(
+                            sender,
+                            "ClaudeChat neu geladen: config, persona.md, knowledge.md, refusals.txt, redirects.txt, Key.",
+                            key.present()
+                                    ? "Key: vorhanden ("
+                                            + key.source().orElseThrow().name().toLowerCase(Locale.ROOT)
+                                            + ")"
+                                    : "Key: fehlt (" + key.problem().orElse("unbekannt") + ")");
+                });
     }
 
     private void debug(CommandSender sender) {

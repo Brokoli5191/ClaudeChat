@@ -37,6 +37,9 @@ class PluginConfigTest {
         assertEquals("Europe/Vienna", c.limits().budgetTimezone());
         assertTrue(c.pricing().complete());
         assertEquals(5, c.messages().typing().size());
+        assertEquals("Verwendung: /msg Claude <Nachricht>", c.messages().msgUsage());
+        assertTrue(c.messages().budgetAdmin().contains("{spent}"));
+        assertTrue(c.messages().budgetAdmin().contains("{limit}"));
         assertTrue(c.systemPrompt().contains("{server_version}"));
         assertTrue(c.systemPrompt().contains("Boundaries:"));
     }

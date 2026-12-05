@@ -55,10 +55,10 @@ class SQLiteStorageTest {
         long now = 100 * day;
         try (SQLiteStorage s = new SQLiteStorage(dir.resolve("r.db"))) {
             var u = new brokoli5191.claudechat.model.UsageRecord(10, 5, 1, 2, 1);
-            s.logRequest(now - 40 * day, max, "Max", "PUBLIC", "ANSWER", "old", u, 0.5, 30);
-            s.logRequest(now - 2 * day, max, "Max", "PRIVATE", "ANSWER", "mid", u, 0.25, 30);
-            s.logRequest(now, max, "Max", "PUBLIC", "REFUSE", "today", u, 0.125, 30);
-            s.logRequest(now, sanax, "_Sanax", "PUBLIC", "REFUSE", "x", u, 0.0625, 30);
+            s.logRequest(now - 40 * day, max, "Max", "PUBLIC", "ANSWER", "old", "ok", u, 0.5, 30);
+            s.logRequest(now - 2 * day, max, "Max", "PRIVATE", "ANSWER", "mid", "ok", u, 0.25, 30);
+            s.logRequest(now, max, "Max", "PUBLIC", "REFUSE", "today", "local", u, 0.125, 30);
+            s.logRequest(now, sanax, "_Sanax", "PUBLIC", "REFUSE", "x", "local", u, 0.0625, 30);
             // The first insert purged nothing yet (nowMillis - lastPurge) only after 1 hour.
             var all = s.totalsSince(max, 0);
             assertEquals(2, all.requests(), "the 40 day old row is purged on the first hourly sweep");
@@ -144,6 +144,43 @@ class SQLiteStorageTest {
             // The connection is usable afterwards.
             s.append(max, "Max", new ChatTurn("d", "e"), 10, 0, 3);
             assertEquals(2, s.load(max, 10).size());
+        }
+    }
+
+    @Test
+    void oldRequestLogGetsOutcomeColumnAndKeepsRows() throws Exception {
+        Path db = dir.resolve("old.db");
+        String url = "jdbc:sqlite:" + db.toAbsolutePath();
+        try (var c = java.sql.DriverManager.getConnection(url);
+                var st = c.createStatement()) {
+            st.execute(
+                    "CREATE TABLE request_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,"
+                            + " uuid TEXT NOT NULL, name TEXT NOT NULL, channel TEXT NOT NULL,"
+                            + " mode TEXT NOT NULL, request TEXT NOT NULL,"
+                            + " input_tokens INTEGER NOT NULL DEFAULT 0,"
+                            + " output_tokens INTEGER NOT NULL DEFAULT 0,"
+                            + " cache_read_tokens INTEGER NOT NULL DEFAULT 0,"
+                            + " cache_write_tokens INTEGER NOT NULL DEFAULT 0,"
+                            + " web_searches INTEGER NOT NULL DEFAULT 0,"
+                            + " cost_usd REAL NOT NULL DEFAULT 0)");
+            st.execute(
+                    "INSERT INTO request_log (ts, uuid, name, channel, mode, request) VALUES"
+                            + " (1, 'u', 'Max', 'PUBLIC', 'ANSWER', 'old row')");
+        }
+        var u = new brokoli5191.claudechat.model.UsageRecord(1, 1, 0, 0, 0);
+        try (SQLiteStorage s = new SQLiteStorage(db)) {
+            s.logRequest(5, max, "Max", "PUBLIC", "ANSWER", "new", "error_timeout", u, 0, 0);
+        }
+        // Opening a migrated database again must not fail.
+        try (SQLiteStorage s = new SQLiteStorage(db);
+                var c = java.sql.DriverManager.getConnection(url);
+                var st = c.createStatement();
+                var rs = st.executeQuery("SELECT request, outcome FROM request_log ORDER BY id")) {
+            assertTrue(rs.next());
+            assertEquals("old row", rs.getString(1));
+            assertEquals("ok", rs.getString(2));
+            assertTrue(rs.next());
+            assertEquals("error_timeout", rs.getString(2));
         }
     }
 }

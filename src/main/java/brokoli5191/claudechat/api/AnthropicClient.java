@@ -31,7 +31,7 @@ import java.util.function.Supplier;
  * Minimal Anthropic Messages API client (spec 7). One shared {@link HttpClient}, asynchronous,
  * no SDK. The API key never appears in logs, results or exceptions.
  */
-public final class AnthropicClient {
+public final class AnthropicClient implements ApiClient {
 
     static final int MAX_RESPONSE_BYTES = 1024 * 1024;
     private static final long MAX_RETRY_AFTER_MS = 5000;
@@ -94,6 +94,7 @@ public final class AnthropicClient {
         return webSearchDisabled.get();
     }
 
+    @Override
     public CompletableFuture<ApiResult> send(Request request) {
         String key = apiKey.get();
         if (key == null || key.isBlank()) {

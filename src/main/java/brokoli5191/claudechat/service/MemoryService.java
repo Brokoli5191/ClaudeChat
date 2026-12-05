@@ -181,13 +181,15 @@ public final class MemoryService implements AutoCloseable {
             String channel,
             String mode,
             String request,
+            String outcome,
             brokoli5191.claudechat.model.UsageRecord usage,
             double costUsd,
             int retentionDays) {
         long now = System.currentTimeMillis();
         return call(
                 "write the request log", s -> {
-                    s.logRequest(now, player, name, channel, mode, request, usage, costUsd, retentionDays);
+                    s.logRequest(
+                            now, player, name, channel, mode, request, outcome, usage, costUsd, retentionDays);
                     return null;
                 }, null);
     }

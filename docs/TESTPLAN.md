@@ -92,3 +92,32 @@ JUnit covers the logic behind each scenario (see `MemoryServiceRobustnessTest`, 
 - [ ] Two players write "claude ..." at the same moment (public and private mixed): both get their own answer, public answers do not interleave, no answer goes to the wrong player.
 - [ ] A player logs out in the middle of a multi-line private reply: the rest is dropped without an error, and after rejoining the player can ask again immediately.
 - [ ] A player logs out in the middle of a multi-line public reply: the remaining lines still play out for everyone, and the next queued public reply follows.
+
+## Fix 1: Betrieb ohne Umwege
+
+Automatisch geprüft (kein Client nötig): `ChatServiceTest` (alle Modi, Budget, Auslastung, Cooldown, Fehler) und `tools/e2e/run_e2e.py` (siehe unten). Offen sind nur die Punkte mit echtem Client.
+
+- [ ] Frischer Server nur mit dem Jar: Nach dem ersten Start liegt `plugins/ClaudeChat/api-key.txt` mit genau einer Kommentarzeile, das Log meldet einmal den fehlenden Key. Key unter den Kommentar schreiben, `/claudechat reload` (als Op im Spiel): Das Log meldet die Key-Quelle, die nächste Anfrage klappt ohne Neustart.
+- [ ] `/claudechat reload` im Spiel: kein spürbarer Tick-Hänger, die Bestätigung kommt kurz danach. Eine kaputte `config.yml` meldet "Reload fehlgeschlagen" und die alten Einstellungen bleiben aktiv.
+- [ ] `/msg Claude` ohne Text zeigt den Hinweis aus `messages.msg-usage`. Wird der Text in der `config.yml` geändert, gilt er nach `/claudechat reload`.
+- [ ] Budget erreicht (`limits.daily-budget-usd: 0.001`): Der Admin-Hinweis kommt einmal und folgt `messages.budget-admin` mit `{spent}` und `{limit}`.
+- [ ] Ein Spieler, dessen Anfrage wegen Budget oder Auslastung abgelehnt wurde, kann sofort erneut fragen (kein Cooldown). Nach einer angenommenen Anfrage gilt der Cooldown wie bisher.
+- [ ] `/claudechat simulate ...` ist für Spieler (auch Ops) weder in der Tab-Completion sichtbar noch ausführbar. Nur die Konsole darf es.
+- [ ] Eine bestehende `history.db` aus einer älteren Version startet ohne Fehler, `request_log` hat danach die Spalte `outcome` (alte Zeilen: `ok`).
+
+### Automatische Prüfung gegen einen Mock der API
+
+Nicht Teil von `./gradlew build` (braucht einen Minecraft-Server, auf GitHub Actions läuft sie nicht). Lokal oder in der Cloud:
+
+```
+python3 tools/e2e/run_e2e.py
+```
+
+Das Skript startet einen lokalen Mock der Anthropic-API (`tools/e2e/mock_anthropic.py`), startet `./gradlew runServer` zweimal (`api.base-url` zeigt auf den Mock, der Key ist ein Dummy in `api-key.txt`, `ANTHROPIC_API_KEY` wird nie gesetzt) und steuert das Plugin über `/claudechat simulate <name> <public|private> <text>` (nur Konsole). Geprüft werden: Dateien beim ersten Start, Moduswahl (ANSWER, REFUSE, PLEAD, `<<yield>>`, DERAIL, REDIRECT mit Folgeanfrage), der Request-Body am Mock (Modell, thinking disabled, effort low, keine Sampling-Parameter, Websuche, cache_control, user-Turn am Ende), die verzögerte mehrzeilige Ausgabe, Fehlerfälle (529, 401, Rollenausfall), `/claudechat reload` mit neuem und falschem Key und mit kaputter config, der Verlauf in `history.db` nach dem Neustart und die `outcome`-Spalte samt Migration einer alten Datenbank. Serverlogs landen in `run/e2e-boot-1.log` und `run/e2e-boot-2.log`. Aufruf und Optionen stehen im Kopf von `tools/e2e/run_e2e.py`. Dauer rund drei bis vier Minuten, Exit-Code 0 heißt alles bestanden.
+
+### Headless-Bot (mineflayer)
+
+Nicht durchgeführt. Die aktuelle mineflayer-Version (4.39.0, Stand September 2026) kennt mit `minecraft-data` 3.119.0 Minecraft bis 26.1, nicht 26.3. Ein eigenes Protokoll wird nicht gebaut. Die Punkte unten bleiben manuell:
+
+- [ ] Ein Spieler im Offline-Mode (oder echter Client) schreibt `claude wie bekomm ich netherite`: mehrzeilige verzögerte Antwort im LPC-Look.
+- [ ] `/msg Claude hallo` und danach `/r noch was`: Echo und Antwort im Vanilla-Flüsterformat, `/r` wird von Claude beantwortet.

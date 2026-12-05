@@ -80,9 +80,24 @@ public final class SQLiteStorage implements AutoCloseable {
                             + " cache_read_tokens INTEGER NOT NULL DEFAULT 0,"
                             + " cache_write_tokens INTEGER NOT NULL DEFAULT 0,"
                             + " web_searches INTEGER NOT NULL DEFAULT 0,"
-                            + " cost_usd REAL NOT NULL DEFAULT 0)");
+                            + " cost_usd REAL NOT NULL DEFAULT 0,"
+                            + " outcome TEXT NOT NULL DEFAULT 'ok')");
+            migrateRequestLog(st);
             st.execute("CREATE INDEX IF NOT EXISTS request_log_by_player ON request_log (uuid, ts)");
             st.execute("CREATE INDEX IF NOT EXISTS request_log_by_time ON request_log (ts)");
+        }
+    }
+
+    /** Adds the {@code outcome} column to a request_log table that was created without it. */
+    private void migrateRequestLog(Statement st) throws SQLException {
+        boolean hasOutcome = false;
+        try (ResultSet rs = st.executeQuery("PRAGMA table_info(request_log)")) {
+            while (rs.next()) {
+                if ("outcome".equalsIgnoreCase(rs.getString("name"))) hasOutcome = true;
+            }
+        }
+        if (!hasOutcome) {
+            st.execute("ALTER TABLE request_log ADD COLUMN outcome TEXT NOT NULL DEFAULT 'ok'");
         }
     }
 
@@ -282,6 +297,7 @@ public final class SQLiteStorage implements AutoCloseable {
             String channel,
             String mode,
             String request,
+            String outcome,
             UsageRecord usage,
             double costUsd,
             int retentionDays)
@@ -290,7 +306,7 @@ public final class SQLiteStorage implements AutoCloseable {
                 connection.prepareStatement(
                         "INSERT INTO request_log (ts, uuid, name, channel, mode, request, input_tokens,"
                                 + " output_tokens, cache_read_tokens, cache_write_tokens, web_searches,"
-                                + " cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                                + " cost_usd, outcome) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
             ps.setLong(1, nowMillis);
             ps.setString(2, player.toString());
             ps.setString(3, name);
@@ -303,6 +319,7 @@ public final class SQLiteStorage implements AutoCloseable {
             ps.setLong(10, usage.cacheWriteTokens());
             ps.setLong(11, usage.webSearchRequests());
             ps.setDouble(12, costUsd);
+            ps.setString(13, outcome);
             ps.executeUpdate();
         }
         if (retentionDays > 0 && nowMillis - lastPurge >= 3_600_000L) {

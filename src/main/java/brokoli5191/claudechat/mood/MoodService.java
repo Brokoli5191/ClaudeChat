@@ -102,6 +102,41 @@ public final class MoodService {
         return Decision.of(Mode.ANSWER);
     }
 
+    /** Opaque copy of one player's mood state, see {@link #checkpoint}. */
+    public static final class Checkpoint {
+        private final Sulk sulk;
+        private final Boolean redirected;
+        private final Long sulkEnded;
+
+        private Checkpoint(Sulk sulk, Boolean redirected, Long sulkEnded) {
+            this.sulk = sulk;
+            this.redirected = redirected;
+            this.sulkEnded = sulkEnded;
+        }
+    }
+
+    /**
+     * Copies the state of one player. Take it before {@link #decide} so that a request that is then
+     * turned away (for example because the server is at capacity) can be undone with
+     * {@link #restore}: a plead attempt that never reached the model must not count.
+     */
+    public synchronized Checkpoint checkpoint(UUID player) {
+        return new Checkpoint(
+                sulking.get(player), redirected.get(player), sulkEnded.get(player));
+    }
+
+    /** Puts the state of the player back to what {@link #checkpoint} copied. */
+    public synchronized void restore(UUID player, Checkpoint saved) {
+        put(sulking, player, saved.sulk);
+        put(redirected, player, saved.redirected);
+        put(sulkEnded, player, saved.sulkEnded);
+    }
+
+    private static <T> void put(Map<UUID, T> map, UUID key, T value) {
+        if (value == null) map.remove(key);
+        else map.put(key, value);
+    }
+
     /** The model gave in during PLEAD (reply began with {@code <<yield>>}). */
     public synchronized void yielded(UUID player) {
         if (sulking.remove(player) != null) sulkEnded.put(player, clock.millis());

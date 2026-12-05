@@ -22,30 +22,41 @@ class LimitServiceTest {
     @Test
     void cooldownCountsDownAndExpires() {
         UUID a = UUID.randomUUID();
-        assertEquals(0, s.cooldown(a, false));
+        assertEquals(0, s.cooldownRemaining(a, false));
+        s.startCooldown(a, false);
         clock.now = clock.now.plusMillis(1500);
-        assertEquals(4, s.cooldown(a, false));
+        assertEquals(4, s.cooldownRemaining(a, false));
         clock.now = clock.now.plusMillis(3500);
-        assertEquals(0, s.cooldown(a, false));
-        assertEquals(5, s.cooldown(a, false));
+        assertEquals(0, s.cooldownRemaining(a, false));
+        s.startCooldown(a, false);
+        assertEquals(5, s.cooldownRemaining(a, false));
+    }
+
+    @Test
+    void checkingDoesNotStartTheCooldown() {
+        UUID a = UUID.randomUUID();
+        assertEquals(0, s.cooldownRemaining(a, false));
+        assertEquals(0, s.cooldownRemaining(a, false));
     }
 
     @Test
     void cooldownIsPerPlayerAndBypassable() {
         UUID a = UUID.randomUUID();
         UUID b = UUID.randomUUID();
-        assertEquals(0, s.cooldown(a, false));
-        assertEquals(0, s.cooldown(b, false));
-        assertTrue(s.cooldown(a, false) > 0);
-        assertEquals(0, s.cooldown(a, true));
+        s.startCooldown(a, false);
+        assertEquals(0, s.cooldownRemaining(b, false));
+        assertTrue(s.cooldownRemaining(a, false) > 0);
+        assertEquals(0, s.cooldownRemaining(a, true));
+        s.startCooldown(b, true);
+        assertEquals(0, s.cooldownRemaining(b, false));
     }
 
     @Test
     void zeroCooldownDisablesIt() {
         cooldown = 0;
         UUID a = UUID.randomUUID();
-        assertEquals(0, s.cooldown(a, false));
-        assertEquals(0, s.cooldown(a, false));
+        s.startCooldown(a, false);
+        assertEquals(0, s.cooldownRemaining(a, false));
     }
 
     @Test

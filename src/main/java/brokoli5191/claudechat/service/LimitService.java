@@ -43,29 +43,35 @@ public final class LimitService {
     }
 
     /**
-     * Starts the cooldown for the player. Returns 0 when the request may go ahead (the cooldown
-     * has then been restarted), otherwise the remaining whole seconds, rounded up. With
-     * {@code bypass} the cooldown is never applied.
+     * Remaining cooldown in whole seconds (rounded up), 0 when the player may ask. Only looks,
+     * the cooldown is started with {@link #startCooldown} once a request has been accepted.
+     * With {@code bypass} the cooldown never applies.
      */
-    public int cooldown(UUID player, boolean bypass) {
-        long now = clock.millis();
+    public int cooldownRemaining(UUID player, boolean bypass) {
         if (bypass) return 0;
         long windowMs = limits.get().cooldownSeconds() * 1000L;
         if (windowMs <= 0) return 0;
-        int[] remaining = {0};
-        lastRequest.compute(
-                player,
-                (id, last) -> {
-                    if (last != null && now - last < windowMs) {
-                        remaining[0] = (int) Math.ceil((windowMs - (now - last)) / 1000.0);
-                        return last;
-                    }
-                    return now;
-                });
+        Long last = lastRequest.get(player);
+        if (last == null) return 0;
+        long elapsed = clock.millis() - last;
+        if (elapsed >= windowMs) return 0;
+        return (int) Math.ceil((windowMs - elapsed) / 1000.0);
+    }
+
+    /**
+     * Starts the cooldown. Call only for accepted requests: a rejection because of budget, load,
+     * block or an unfinished previous answer must not cost the player a cooldown. No-op with
+     * {@code bypass}.
+     */
+    public void startCooldown(UUID player, boolean bypass) {
+        if (bypass) return;
+        long now = clock.millis();
+        long windowMs = limits.get().cooldownSeconds() * 1000L;
+        if (windowMs <= 0) return;
+        lastRequest.put(player, now);
         if (lastRequest.size() > CLEANUP_THRESHOLD) {
             lastRequest.values().removeIf(t -> now - t >= windowMs);
         }
-        return remaining[0];
     }
 
     /** True when the player had no request in flight. Pair with {@link #endRequest}. */

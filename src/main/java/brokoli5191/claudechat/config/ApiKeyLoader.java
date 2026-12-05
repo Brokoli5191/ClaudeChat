@@ -16,6 +16,10 @@ public final class ApiKeyLoader {
     public static final String ENV_VAR = "ANTHROPIC_API_KEY";
     public static final String FILE_NAME = "api-key.txt";
 
+    /** First line of the file created on first start. Comment lines are never read as a key. */
+    public static final String TEMPLATE_COMMENT =
+            "# Hier den Anthropic-API-Key in eine eigene Zeile einfuegen, dann /claudechat reload ausfuehren.";
+
     private ApiKeyLoader() {}
 
     public enum Source {
@@ -59,6 +63,29 @@ public final class ApiKeyLoader {
         }
     }
 
+    /**
+     * Creates {@code api-key.txt} with a single comment line when it does not exist yet. Never
+     * touches an existing file. Returns true when the file was created.
+     */
+    public static boolean createTemplate(Path pluginFolder) throws IOException {
+        Path file = pluginFolder.resolve(FILE_NAME);
+        if (Files.exists(file)) return false;
+        Files.createDirectories(pluginFolder);
+        Files.writeString(file, TEMPLATE_COMMENT + System.lineSeparator(), StandardCharsets.UTF_8);
+        return true;
+    }
+
+    /** The first line that is neither blank nor a {@code #} comment, trimmed, or null. */
+    static String firstKeyLine(String content) {
+        if (content.startsWith("\uFEFF")) content = content.substring(1);
+        for (String line : content.split("\\R")) {
+            String t = line.strip();
+            if (t.isEmpty() || t.startsWith("#")) continue;
+            return t;
+        }
+        return null;
+    }
+
     public static Result load(Function<String, String> env, Path pluginFolder) {
         String fromEnv = env.apply(ENV_VAR);
         if (fromEnv != null && !fromEnv.isBlank()) {
@@ -67,11 +94,12 @@ public final class ApiKeyLoader {
         Path file = pluginFolder.resolve(FILE_NAME);
         if (Files.isRegularFile(file)) {
             try {
-                String content = Files.readString(file, StandardCharsets.UTF_8).trim();
-                if (!content.isEmpty()) {
+                String content = firstKeyLine(Files.readString(file, StandardCharsets.UTF_8));
+                if (content != null) {
                     return new Result(content, Source.FILE, null);
                 }
-                return new Result(null, null, FILE_NAME + " is empty and " + ENV_VAR + " is not set");
+                return new Result(
+                        null, null, FILE_NAME + " contains no key and " + ENV_VAR + " is not set");
             } catch (IOException e) {
                 return new Result(
                         null,

@@ -1,0 +1,71 @@
+# ClaudeChat
+
+Paper-Plugin, das Claude als genervten Mitspieler in den Serverchat holt. Angesprochen wird Claude mit dem Wort "claude" in einer Chatnachricht oder per `/msg Claude`. Die Antworten kommen von der Anthropic Messages API. Zufällige Ablehnungen, Weiterverweise ("frag joe"), Tippfehler und das Aufteilen in mehrere Nachrichten macht das Plugin selbst.
+
+## Voraussetzungen
+
+- Paper 26.3 (Purpur ist kompatibel)
+- Java 25
+- Internet beim ersten Start: Paper lädt dabei den SQLite-Treiber (sqlite-jdbc) von Maven Central. Danach läuft er aus dem Cache.
+- Ein Anthropic-API-Key mit Guthaben
+
+## Installation
+
+1. `ClaudeChat-<version>.jar` in den Ordner `plugins/` legen.
+2. Server starten. Das Plugin legt `plugins/ClaudeChat/` an, mit `config.yml`, `persona.md`, `knowledge.md`, `refusals.txt`, `redirects.txt` und einer `api-key.txt`, die nur eine Kommentarzeile enthält. Im Log steht einmal, dass noch kein Key da ist.
+3. Den Key in `plugins/ClaudeChat/api-key.txt` eintragen, in eine eigene Zeile unter dem Kommentar. Alternativ die Umgebungsvariable `ANTHROPIC_API_KEY` setzen, sie hat Vorrang.
+4. `/claudechat reload` ausführen (Konsole oder Op). Das Log meldet, woher der Key kommt. Ein Neustart ist nicht nötig.
+5. Optional: Das Chatformat anpassen (siehe unten) und `knowledge.md` füllen.
+
+Zum Testen in den Chat schreiben: `claude wie bekomm ich netherite`. Mit `/claudechat status` sieht man Key, Modell, Websuche und das Budget von heute.
+
+## Optional: Chatformat wie bei LuckPerms Chat (LPC)
+
+LPC formatiert nur Nachrichten echter Spieler, Claudes Zeilen baut das Plugin deshalb selbst. In `config.yml` steht das Format unter `chat-format.public`. Die Syntax ist die von LPC, ein vorhandenes Format lässt sich also hinüberkopieren:
+
+- Farbcodes `&0` bis `&f`, Formatcodes `&k &l &m &n &o &r`
+- Hex-Farben als `&#RRGGBB`
+- MiniMessage-Tags wie `<red>` oder `<gradient:...>`
+- Platzhalter `{name}` und `{message}`
+
+Default: `&7[&cAI&7] &f{name}&7: &f{message}`. Mit `chat-format.whisper-incoming` und `chat-format.whisper-outgoing` lässt sich auch das Flüsterformat ändern. Leer heißt Vanilla. Nach der Änderung `/claudechat reload`.
+
+## Optional: Serverwissen in `knowledge.md`
+
+Das Modell kennt nur seine Trainingsdaten. Was Claude über euren Server wissen soll, kommt als normaler Text in `plugins/ClaudeChat/knowledge.md`: Regeln, Koordinaten von Warps, Plugins, Spielernamen und wer wer ist. Der Text wird bei jeder Anfrage mitgeschickt. Je länger, desto teurer, ab 20 KB (zusammen mit `persona.md`) warnt das Plugin im Log.
+
+`persona.md` beschreibt Persönlichkeit und Schreibstil. `refusals.txt` und `redirects.txt` sind die Pools für lokale Ablehnungen und Weiterverweise, eine Zeile pro Eintrag, `|` trennt mehrere Chatnachrichten. Alle vier Dateien werden mit `/claudechat reload` neu gelesen.
+
+## Befehle
+
+| Befehl | Recht | Funktion |
+|---|---|---|
+| `/claudechat status` | `claudechat.use` | Key, Modell, API-Status, Budget heute |
+| `/claudechat reset` | `claudechat.use` | eigenen Verlauf löschen |
+| `/claudechat usage` | `claudechat.use` | eigene Anfragen und Token |
+| `/claudechat usage all` | `claudechat.admin` | Kosten pro Spieler |
+| `/claudechat reset <Spieler>` | `claudechat.admin` | Verlauf eines Spielers löschen |
+| `/claudechat block <Spieler>`, `unblock` | `claudechat.admin` | Spieler sperren |
+| `/claudechat mood` | `claudechat.admin` | Laune-Zustände und Zähler |
+| `/claudechat reload` | `claudechat.admin` | config, Texte und Key neu laden |
+| `/claudechat debug` | `claudechat.admin` | in-flight, Auslastung, Fehler, Latenz |
+
+`claudechat.admin` und `claudechat.bypass.cooldown` gelten standardmäßig nur für Ops.
+
+## Kosten
+
+Pro Tag sind standardmäßig 3 USD erlaubt (`limits.daily-budget-usd`, Reset um Mitternacht in `Europe/Vienna`). Ist das Budget aufgebraucht, antwortet Claude nicht mehr, und online-Admins bekommen einmal eine Meldung. Die Preise stehen in `config.yml` unter `pricing:`. Fehlt dort einer, sperrt das Plugin alle Anfragen.
+
+Die Websuche kostet extra (10 USD pro 1000 Suchen) und lässt sich mit `web-search.enabled: false` abschalten.
+
+## Daten
+
+Der private Verlauf (letzte 10 Paare pro Spieler), die Sperrliste und das Request-Log liegen in `plugins/ClaudeChat/history.db` (SQLite). Das Request-Log enthält pro Anfrage Zeit, Spieler, Kanal, Modus, Text, Token, Kosten und das Ergebnis (`outcome`: `ok`, `local`, `api_refusal`, `role_break` oder `error_<Art>`). Es wird nach 30 Tagen gekürzt. Spielernachrichten gehen unverändert an die API.
+
+## Bauen
+
+```
+./gradlew build
+```
+
+Das Jar liegt danach in `build/libs/`. Ein Testserver startet mit `./gradlew runServer`. Die automatische Prüfung gegen einen Mock der API (`python3 tools/e2e/run_e2e.py`) ist in `docs/TESTPLAN.md` beschrieben.

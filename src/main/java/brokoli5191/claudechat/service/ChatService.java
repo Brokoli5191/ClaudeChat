@@ -1,12 +1,12 @@
 package brokoli5191.claudechat.service;
 
-import brokoli5191.claudechat.ClaudeChatPlugin;
 import brokoli5191.claudechat.api.AnthropicClient;
+import brokoli5191.claudechat.api.ApiClient;
 import brokoli5191.claudechat.api.ApiResult;
 import brokoli5191.claudechat.config.PluginConfig;
-import brokoli5191.claudechat.config.SaltStore;
 import brokoli5191.claudechat.event.EventFeed;
 import brokoli5191.claudechat.mood.ControlTags;
+import brokoli5191.claudechat.mood.LinePool;
 import brokoli5191.claudechat.mood.Mode;
 import brokoli5191.claudechat.mood.MoodService;
 import brokoli5191.claudechat.format.ChatTemplate;
@@ -18,16 +18,16 @@ import brokoli5191.claudechat.output.Humanizer;
 import brokoli5191.claudechat.output.OutputSplitter;
 import brokoli5191.claudechat.output.ReplyDispatcher;
 import brokoli5191.claudechat.output.RoleBreakDetector;
-import java.net.http.HttpClient;
 import java.util.List;
+import java.util.Locale;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
+import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
-import org.bukkit.Bukkit;
-import org.bukkit.entity.Player;
 
 /**
  * Entry point for every addressed message: rolls the mood, asks the API (unless the mood answers
@@ -39,9 +39,6 @@ public final class ChatService {
     private static final String FALLBACK_REFUSAL = "na";
 
     private static final String FALLBACK_REDIRECT = "frag {alias}";
-
-    private static final String BUDGET_ADMIN_NOTICE =
-            "ClaudeChat: Tagesbudget erreicht (%.2f von %.2f USD). Anfragen sind bis Mitternacht gesperrt.";
 
     private static final String DEFAULT_PUBLIC = "&7[&cAI&7] &f{name}&7: &f{message}";
 
@@ -55,11 +52,16 @@ public final class ChatService {
             ChatTemplate whisperIncoming,
             ChatTemplate whisperOutgoing) {}
 
-    private final ClaudeChatPlugin plugin;
-    private final Random random = new Random();
+    private final ChatHost host;
+    private final Supplier<PluginConfig> config;
+    private final Supplier<String> systemPrompt;
+    private final Supplier<LinePool> refusals;
+    private final Supplier<LinePool> redirects;
+    private final Logger log;
+    private final Random random;
     private final ReplyFormatter formatter = new ReplyFormatter();
     private final ReplyDispatcher dispatcher;
-    private final AnthropicClient client;
+    private final ApiClient client;
     private final MemoryService memory;
     private final ChannelContext context;
     private final EventFeed events;
@@ -69,16 +71,34 @@ public final class ChatService {
     private final DiagnosticsService diagnostics;
     private Output output;
 
+    /** Where the service gets its reloadable data from. Every supplier is read per request. */
+    public record Sources(
+            Supplier<PluginConfig> config,
+            Supplier<String> systemPrompt,
+            Supplier<LinePool> refusals,
+            Supplier<LinePool> redirects) {}
+
     public ChatService(
-            ClaudeChatPlugin plugin,
+            ChatHost host,
+            Sources sources,
+            ApiClient client,
             MemoryService memory,
             ChannelContext context,
             EventFeed events,
             MoodService mood,
             LimitService limits,
             UsageService usage,
-            DiagnosticsService diagnostics) {
-        this.plugin = plugin;
+            DiagnosticsService diagnostics,
+            Logger log,
+            Random random) {
+        this.host = host;
+        this.config = sources.config();
+        this.systemPrompt = sources.systemPrompt();
+        this.refusals = sources.refusals();
+        this.redirects = sources.redirects();
+        this.client = client;
+        this.log = log;
+        this.random = random;
         this.diagnostics = diagnostics;
         this.limits = limits;
         this.usage = usage;
@@ -88,74 +108,59 @@ public final class ChatService {
         this.mood = mood;
         this.dispatcher =
                 new ReplyDispatcher(
-                        (task, ticks) -> Bukkit.getScheduler().runTaskLater(plugin, task, ticks),
-                        id -> Bukkit.getPlayer(id) != null,
+                        host::runLater,
+                        host::isOnline,
                         this::send,
-                        () -> plugin.pluginConfig().output());
-        this.client =
-                new AnthropicClient(
-                        HttpClient.newHttpClient(),
-                        () -> AnthropicClient.Settings.from(plugin.pluginConfig()),
-                        () -> plugin.apiKey().key().orElse(null),
-                        loadSalt(),
-                        plugin.getLogger()::warning);
-    }
-
-    private String loadSalt() {
-        try {
-            return SaltStore.loadOrCreate(plugin.getDataFolder().toPath().resolve("salt"));
-        } catch (java.io.IOException e) {
-            plugin.getLogger()
-                    .warning("Could not persist the user-id salt (" + e.getMessage() + "). Using a temporary one.");
-            return java.util.UUID.randomUUID().toString();
-        }
+                        () -> config.get().output());
     }
 
     /** Safe to call from any thread, the work continues on the main thread. */
     public void handle(ClaudeRequest request) {
         // Snapshot now, before later chat lines arrive (also while hopping to the main thread).
         List<String> chat = request.channel() == Channel.PUBLIC ? context.snapshot() : List.of();
-        if (Bukkit.isPrimaryThread()) {
+        if (host.isPrimaryThread()) {
             handleOnMain(request, chat);
             return;
         }
         // Player lookups and permission checks belong on the main thread (spec 8).
         try {
-            Bukkit.getScheduler().runTask(plugin, () -> handleOnMain(request, chat));
+            host.runMain(() -> handleOnMain(request, chat));
         } catch (RuntimeException e) {
             // Plugin disabled meanwhile: drop the request.
         }
     }
 
-    /** Main thread only. */
+    /**
+     * Main thread only. The order of the checks matters: a request that is turned away (blocked,
+     * cooldown, still typing, budget, no free slot) neither starts the cooldown nor takes a global
+     * slot. The global slot is taken after the mood decision and only for modes that call the API.
+     */
     private void handleOnMain(ClaudeRequest request, List<String> chat) {
         UUID id = request.playerId();
         if (memory.isBlocked(id)) {
             // Public chat is ignored silently, /msg gets a grey notice (spec 9).
             if (request.channel() == Channel.PRIVATE) {
-                systemMessage(request, plugin.pluginConfig().messages().blocked());
+                systemMessage(request, config.get().messages().blocked());
             }
             return;
         }
-        int wait = limits.cooldown(id, hasPermission(id, "claudechat.bypass.cooldown"));
+        boolean bypass = host.hasPermission(id, "claudechat.bypass.cooldown");
+        int wait = limits.cooldownRemaining(id, bypass);
         if (wait > 0) {
             // Public chat is ignored silently, /msg gets a grey notice (spec 2.4).
             if (request.channel() == Channel.PRIVATE) {
                 systemMessage(
                         request,
-                        plugin.pluginConfig()
-                                .messages()
-                                .cooldown()
-                                .replace("{seconds}", Integer.toString(wait)));
+                        config.get().messages().cooldown().replace("{seconds}", Integer.toString(wait)));
             }
             return;
         }
         if (!limits.beginRequest(id)) {
             // Still typing the previous answer: answer in role, no API call (spec 2.4).
-            List<String> typing = plugin.pluginConfig().messages().typing();
+            List<String> typing = config.get().messages().typing();
             if (!typing.isEmpty()) {
                 String line = typing.get(random.nextInt(typing.size()));
-                Bukkit.getScheduler().runTask(plugin, () -> reply(request, line, false, null));
+                host.runMain(() -> reply(request, line, false, null));
             }
             return;
         }
@@ -166,52 +171,69 @@ public final class ChatService {
                 };
         try {
             if (usage.blocked()) {
-                systemMessage(request, plugin.pluginConfig().messages().budget());
+                systemMessage(request, config.get().messages().budget());
                 notifyAdminsOnce();
                 release.run();
                 return;
             }
-            if (!limits.tryAcquireGlobal()) {
-                systemMessage(request, plugin.pluginConfig().messages().busy());
-                release.run();
-                return;
-            }
-            AtomicBoolean permitHeld = new AtomicBoolean(true);
-            Runnable releasePermit =
-                    () -> {
-                        if (permitHeld.compareAndSet(true, false)) limits.releaseGlobal();
-                    };
-            try {
-                dispatch(request, chat, release, releasePermit);
-            } catch (RuntimeException e) {
-                releasePermit.run();
-                throw e;
-            }
+            admit(request, chat, bypass, release);
         } catch (RuntimeException e) {
             release.run();
-            plugin.getLogger().warning("Could not handle request: " + e);
-            systemMessage(request, plugin.pluginConfig().messages().error());
+            log.warning("Could not handle request: " + e);
+            systemMessage(request, config.get().messages().error());
         }
     }
 
-    private void dispatch(
-            ClaudeRequest request, List<String> chat, Runnable release, Runnable releasePermit) {
-        MoodService.Decision decision =
-                mood.decide(request.playerId(), request.playerName(), request.text());
+    /** Rolls the mood and, for API modes, takes a global slot. Starts the cooldown once accepted. */
+    private void admit(ClaudeRequest request, List<String> chat, boolean bypass, Runnable release) {
+        UUID id = request.playerId();
+        MoodService.Checkpoint saved = mood.checkpoint(id);
+        MoodService.Decision decision = mood.decide(id, request.playerName(), request.text());
+        boolean local = decision.mode() == Mode.REFUSE || decision.mode() == Mode.REDIRECT;
+        AtomicBoolean permitHeld = new AtomicBoolean();
+        if (!local) {
+            if (!limits.tryAcquireGlobal()) {
+                // The request never reached the model, so it must not count as a plead attempt
+                // or use up the "answered after redirect" flag.
+                mood.restore(id, saved);
+                systemMessage(request, config.get().messages().busy());
+                release.run();
+                return;
+            }
+            permitHeld.set(true);
+        }
+        limits.startCooldown(id, bypass);
         diagnostics.mode(decision.mode());
-        if (decision.mode() == Mode.REFUSE || decision.mode() == Mode.REDIRECT) {
-            releasePermit.run();
+        if (local) {
             String line =
                     decision.mode() == Mode.REFUSE
-                            ? plugin.refusals().next(FALLBACK_REFUSAL)
-                            : plugin.redirects()
+                            ? refusals.get().next(FALLBACK_REFUSAL)
+                            : redirects.get()
                                     .next(FALLBACK_REDIRECT)
                                     .replace("{alias}", decision.alias());
-            logRequest(request, decision.mode(), UsageRecord.EMPTY, 0.0);
+            logRequest(request, decision.mode(), "local", UsageRecord.EMPTY, 0.0);
             // Local outcome, no API call. The pair goes into the history (spec 6.1).
-            Bukkit.getScheduler().runTask(plugin, () -> reply(request, line, true, release));
+            host.runMain(() -> reply(request, line, true, release));
             return;
         }
+        Runnable releasePermit =
+                () -> {
+                    if (permitHeld.compareAndSet(true, false)) limits.releaseGlobal();
+                };
+        try {
+            callApi(request, chat, decision, release, releasePermit);
+        } catch (RuntimeException e) {
+            releasePermit.run();
+            throw e;
+        }
+    }
+
+    private void callApi(
+            ClaudeRequest request,
+            List<String> chat,
+            MoodService.Decision decision,
+            Runnable release,
+            Runnable releasePermit) {
         String userTurn =
                 PromptBuilder.buildUserTurn(
                         new PromptBuilder.Turn(
@@ -230,10 +252,7 @@ public final class ChatService {
                             started[0] = System.nanoTime();
                             return client.send(
                                     new AnthropicClient.Request(
-                                            request.playerId(),
-                                            plugin.systemPrompt(),
-                                            history,
-                                            userTurn));
+                                            request.playerId(), systemPrompt.get(), history, userTurn));
                         })
                 .whenComplete(
                         (result, error) -> {
@@ -241,15 +260,12 @@ public final class ChatService {
                             if (started[0] != 0 && result != null) {
                                 diagnostics.latency((System.nanoTime() - started[0]) / 1_000_000L);
                             }
-                            if (result instanceof ApiResult.Success ok) {
-                                double cost = usage.record(ok.usage());
-                                logRequest(request, decision.mode(), ok.usage(), cost);
-                            }
+                            double cost = 0.0;
+                            if (result instanceof ApiResult.Success ok) cost = usage.record(ok.usage());
+                            double booked = cost;
                             try {
-                                Bukkit.getScheduler()
-                                        .runTask(
-                                                plugin,
-                                                () -> complete(request, decision, result, error, release));
+                                host.runMain(
+                                        () -> complete(request, decision, result, error, booked, release));
                             } catch (RuntimeException e) {
                                 // Plugin disabled meanwhile: nothing left to send.
                                 release.run();
@@ -257,20 +273,18 @@ public final class ChatService {
                         });
     }
 
-    private void logRequest(ClaudeRequest request, Mode mode, UsageRecord usageRecord, double cost) {
+    private void logRequest(
+            ClaudeRequest request, Mode mode, String outcome, UsageRecord usageRecord, double cost) {
         memory.logRequest(
                 request.playerId(),
                 request.playerName(),
                 request.channel().name(),
                 mode.name(),
                 request.text(),
+                outcome,
                 usageRecord,
                 cost,
-                plugin.pluginConfig().requestLogDays());
-    }
-
-    public AnthropicClient client() {
-        return client;
+                config.get().requestLogDays());
     }
 
     public LimitService limits() {
@@ -281,32 +295,19 @@ public final class ChatService {
         return usage;
     }
 
-    /** Main thread only. */
-    private boolean hasPermission(UUID id, String permission) {
-        Player p = Bukkit.getPlayer(id);
-        return p != null && p.hasPermission(permission);
-    }
-
-    /** Tells online admins once per budget day that the budget is used up. */
+    /** Tells online admins once per budget day that the budget is used up. Main thread only. */
     private void notifyAdminsOnce() {
         if (!usage.claimAdminNotice()) return;
+        PluginConfig cfg = config.get();
         String text =
-                String.format(
-                        java.util.Locale.ROOT,
-                        BUDGET_ADMIN_NOTICE,
-                        usage.spentToday(),
-                        plugin.pluginConfig().limits().dailyBudgetUsd());
-        plugin.getLogger().warning("Daily budget reached. Requests are blocked until midnight.");
-        Bukkit.getScheduler()
-                .runTask(
-                        plugin,
-                        () -> {
-                            for (Player p : Bukkit.getOnlinePlayers()) {
-                                if (p.hasPermission("claudechat.admin")) {
-                                    p.sendMessage(Component.text(text, NamedTextColor.GRAY));
-                                }
-                            }
-                        });
+                cfg.messages()
+                        .budgetAdmin()
+                        .replace("{spent}", String.format(Locale.ROOT, "%.2f", usage.spentToday()))
+                        .replace(
+                                "{limit}",
+                                String.format(Locale.ROOT, "%.2f", cfg.limits().dailyBudgetUsd()));
+        log.warning("Daily budget reached. Requests are blocked until midnight.");
+        host.sendToAdmins(Component.text(text, NamedTextColor.GRAY));
     }
 
     /** Main thread only. Always ends with {@code release} (directly or after the last line). */
@@ -315,9 +316,10 @@ public final class ChatService {
             MoodService.Decision decision,
             ApiResult result,
             Throwable error,
+            double cost,
             Runnable release) {
         try {
-            completeInner(request, decision, result, error, release);
+            completeInner(request, decision, result, error, cost, release);
         } catch (RuntimeException e) {
             release.run();
             throw e;
@@ -329,11 +331,13 @@ public final class ChatService {
             MoodService.Decision decision,
             ApiResult result,
             Throwable error,
+            double cost,
             Runnable release) {
         if (error != null || result == null) {
             diagnostics.error("unexpected failure: " + error);
-            plugin.getLogger().warning("API request failed unexpectedly: " + error);
-            systemMessage(request, plugin.pluginConfig().messages().error());
+            log.warning("API request failed unexpectedly: " + error);
+            logRequest(request, decision.mode(), "error_unexpected", UsageRecord.EMPTY, 0.0);
+            systemMessage(request, config.get().messages().error());
             release.run();
             return;
         }
@@ -343,32 +347,39 @@ public final class ChatService {
                 ControlTags.Parsed parsed = ControlTags.parse(ok.text());
                 String text = parsed.text();
                 boolean refuse = ok.localRefusal();
+                String outcome = refuse ? "api_refusal" : "ok";
                 if (!refuse && output().roleBreak().matches(text)) {
                     diagnostics.roleBreak();
-                    plugin.getLogger()
-                            .fine("Role break in reply, request " + ok.requestId() + ". Replaced.");
+                    log.fine("Role break in reply, request " + ok.requestId() + ". Replaced.");
                     refuse = true;
+                    outcome = "role_break";
                 }
+                logRequest(request, decision.mode(), outcome, ok.usage(), cost);
                 if (!refuse && parsed.yield() && decision.mode() == Mode.PLEAD) {
                     mood.yielded(request.playerId());
                 }
                 // Spec 2.5: an API refusal leaves no pair in the history, a role break does.
                 reply(
                         request,
-                        refuse ? plugin.refusals().next(FALLBACK_REFUSAL) : text,
+                        refuse ? refusals.get().next(FALLBACK_REFUSAL) : text,
                         !ok.localRefusal(),
                         release);
             }
             case ApiResult.Failure f -> {
                 diagnostics.error(f.kind() + " (" + f.detail() + ")");
-                plugin.getLogger()
-                        .warning(
-                                "API call failed: "
-                                        + f.kind()
-                                        + " ("
-                                        + f.detail()
-                                        + ")"
-                                        + (f.requestId() == null ? "" : ", request " + f.requestId()));
+                log.warning(
+                        "API call failed: "
+                                + f.kind()
+                                + " ("
+                                + f.detail()
+                                + ")"
+                                + (f.requestId() == null ? "" : ", request " + f.requestId()));
+                logRequest(
+                        request,
+                        decision.mode(),
+                        "error_" + f.kind().name().toLowerCase(Locale.ROOT),
+                        UsageRecord.EMPTY,
+                        0.0);
                 systemMessage(request, playerMessage(f.kind()));
                 release.run();
             }
@@ -376,7 +387,7 @@ public final class ChatService {
     }
 
     private String playerMessage(ApiResult.Kind kind) {
-        PluginConfig.Messages m = plugin.pluginConfig().messages();
+        PluginConfig.Messages m = config.get().messages();
         return switch (kind) {
             case NO_KEY, INVALID_KEY -> m.offline();
             case NO_CREDIT -> m.budget();
@@ -388,15 +399,12 @@ public final class ChatService {
     /** Operational notice, grey, only to the requesting player (spec 2.4). */
     private void systemMessage(ClaudeRequest request, String text) {
         Runnable send =
-                () -> {
-                    Player player = Bukkit.getPlayer(request.playerId());
-                    if (player != null) player.sendMessage(Component.text(text, NamedTextColor.GRAY));
-                };
-        if (Bukkit.isPrimaryThread()) {
+                () -> host.send(request.playerId(), Component.text(text, NamedTextColor.GRAY));
+        if (host.isPrimaryThread()) {
             send.run();
         } else {
             try {
-                Bukkit.getScheduler().runTask(plugin, send);
+                host.runMain(send);
             } catch (RuntimeException e) {
                 // Plugin disabled meanwhile.
             }
@@ -421,24 +429,25 @@ public final class ChatService {
             memory.record(
                     request.playerId(), request.playerName(), request.text(), String.join("\n", lines));
         }
-        Player player = Bukkit.getPlayer(request.playerId());
-        if (player == null) {
+        if (!host.isOnline(request.playerId())) {
             if (onDone != null) onDone.run();
             return;
         }
-        if (request.channel() == Channel.PRIVATE) echoWhisper(player, request.text(), out);
+        if (request.channel() == Channel.PRIVATE) echoWhisper(request, out);
         lines = lines.stream().map(out.humanizer()::humanize).toList();
         dispatcher.submit(
                 new ReplyDispatcher.Reply(request.channel(), request.playerId(), lines, onDone));
     }
 
-    private void echoWhisper(Player player, String text, Output out) {
+    private void echoWhisper(ClaudeRequest request, Output out) {
         Component bot = Component.text(out.config().botName());
-        Component msg = Component.text(text);
+        Component msg = Component.text(request.text());
         if (out.whisperOutgoing() != null) {
-            player.sendMessage(out.whisperOutgoing().render(bot, msg));
+            host.send(request.playerId(), out.whisperOutgoing().render(bot, msg));
         } else {
-            player.sendMessage(vanillaWhisper("commands.message.display.outgoing", bot, msg));
+            host.send(
+                    request.playerId(),
+                    vanillaWhisper("commands.message.display.outgoing", bot, msg));
         }
     }
 
@@ -449,15 +458,15 @@ public final class ChatService {
         Component message = formatter.format(line);
         if (reply.channel() == Channel.PUBLIC) {
             context.add(out.config().botName(), line);
-            Bukkit.broadcast(out.publicTemplate().render(bot, message));
+            host.broadcast(out.publicTemplate().render(bot, message));
             return;
         }
-        Player player = Bukkit.getPlayer(reply.playerId());
-        if (player == null) return;
         if (out.whisperIncoming() != null) {
-            player.sendMessage(out.whisperIncoming().render(bot, message));
+            host.send(reply.playerId(), out.whisperIncoming().render(bot, message));
         } else {
-            player.sendMessage(vanillaWhisper("commands.message.display.incoming", bot, message));
+            host.send(
+                    reply.playerId(),
+                    vanillaWhisper("commands.message.display.incoming", bot, message));
         }
     }
 
@@ -469,10 +478,9 @@ public final class ChatService {
 
     /** Rebuilds the pipeline pieces when the config snapshot changed (reload). */
     private Output output() {
-        PluginConfig cfg = plugin.pluginConfig();
+        PluginConfig cfg = config.get();
         Output current = output;
         if (current != null && current.config() == cfg) return current;
-        var log = plugin.getLogger();
         ChatTemplate pub =
                 ChatTemplate.parseOrDefault(
                         cfg.chatFormat().publicFormat(), DEFAULT_PUBLIC, log::warning);
@@ -483,10 +491,7 @@ public final class ChatService {
                         new Humanizer(
                                 cfg.humanize(),
                                 random,
-                                () ->
-                                        Bukkit.getOnlinePlayers().stream()
-                                                .map(Player::getName)
-                                                .toList()),
+                                host::onlineNames),
                         new RoleBreakDetector(cfg.roleBreakPatterns(), log::warning),
                         pub,
                         optionalTemplate(cfg.chatFormat().whisperIncoming()),
@@ -501,13 +506,12 @@ public final class ChatService {
         try {
             return ChatTemplate.parse(template);
         } catch (RuntimeException e) {
-            plugin.getLogger()
-                    .warning(
-                            "Invalid whisper chat format '"
-                                    + template
-                                    + "': "
-                                    + e.getMessage()
-                                    + ". Using the vanilla format.");
+            log.warning(
+                    "Invalid whisper chat format '"
+                            + template
+                            + "': "
+                            + e.getMessage()
+                            + ". Using the vanilla format.");
             return null;
         }
     }
