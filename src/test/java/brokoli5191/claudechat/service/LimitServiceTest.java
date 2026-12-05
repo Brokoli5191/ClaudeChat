@@ -83,4 +83,23 @@ class LimitServiceTest {
         concurrent = 2;
         assertTrue(s.tryAcquireGlobal());
     }
+
+    // Phase 9: two players at once, failure paths release their slots
+
+    @Test
+    void twoPlayersAtOnceAreIndependentAndReleaseOnEnd() {
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        LimitService svc = s;
+        assertTrue(svc.beginRequest(a));
+        assertTrue(svc.beginRequest(b));
+        assertFalse(svc.beginRequest(a));
+        assertTrue(svc.tryAcquireGlobal());
+        assertTrue(svc.tryAcquireGlobal());
+        svc.releaseGlobal();
+        svc.releaseGlobal();
+        svc.endRequest(a);
+        assertTrue(svc.beginRequest(a), "a failed or finished request frees the player");
+        assertTrue(svc.inFlight(b));
+    }
 }

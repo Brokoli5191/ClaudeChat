@@ -9,22 +9,24 @@ Checks that need a real Minecraft client or a live server. Tick them manually. E
 - [ ] `plugins/ClaudeChat/` contains `config.yml`, `persona.md`, `knowledge.md`, `refusals.txt`, `redirects.txt` after the first start and they are not overwritten on restart.
 
 ## Phase 2: Trigger
-- [ ] Writing "hey claude" in public chat shows the player's message normally (not cancelled), followed by the dummy reply (since phase 3 three lines, see below).
+- [ ] Writing "hey claude" in public chat shows the player's message normally (not cancelled), followed by Claude's reply in the public LPC format.
 - [ ] "Claudia", "claudes" and "claudechat" in chat trigger nothing.
-- [ ] `/msg Claude hallo` (also `/tell`, `/w`, `/minecraft:msg`) shows the vanilla whisper echo to the sender and the dummy whisper from Claude, in the vanilla gray italic format. Nobody else sees it.
+- [ ] `/msg Claude hallo` (also `/tell`, `/w`, `/minecraft:msg`) shows the vanilla whisper echo to the sender and Claude's whisper reply, in the vanilla gray italic format. Nobody else sees it.
 - [ ] `/msg claude` without text shows the German usage hint and sends nothing.
 - [ ] `/r hallo` within 5 minutes after a whisper with Claude is answered by Claude.
 - [ ] `/r hallo` after more than 5 minutes, or after `/msg <other player> ...`, stays "unknown command" and is not answered by Claude.
 - [ ] `/msg <other player> hi` still works as vanilla and is not intercepted.
+
 ## Phase 3: Ausgabe
-- [ ] "hey claude" in public chat: the dummy reply arrives as three separate messages (`na`, `warte kurz`, `okay`; mostly lowercase, an occasional typo), the first immediately, the others delayed by roughly 0.7 s each.
+- [ ] "hey claude" in public chat: a reply of several lines (ask something that gets 2-3 lines) arrives as separate messages, the first immediately, each further one delayed by a typing delay of roughly 0.5 to 2.5 s depending on its length; mostly lowercase, an occasional typo.
 - [ ] The public lines look like LPC: grey `[`, red `AI`, grey `]`, white name, grey `:`, white text.
 - [ ] Claude's public lines appear exactly once per line (no duplicate with FreedomChat or LPC).
 - [ ] Two players write "claude" at nearly the same time: the two replies are not interleaved, the second starts after the first has finished.
-- [ ] `/msg Claude hi`: the vanilla whisper echo comes immediately, the three reply lines follow delayed in vanilla gray italic whisper format.
+- [ ] `/msg Claude hi`: the vanilla whisper echo comes immediately, the reply lines follow delayed, one message per line, in vanilla gray italic whisper format.
 - [ ] Logging out during a delayed whisper reply: no error in the log, the remaining lines are dropped.
 - [ ] A custom `chat-format.public` with `&#ff8800` and `&l`/`&r` is shown correctly after `plugins/ClaudeChat/config.yml` edit and restart. An invalid format logs one warning and falls back to the default.
 - [ ] A non-empty `chat-format.whisper-incoming` / `whisper-outgoing` replaces the vanilla whisper look.
+
 ## Phase 4: API
 - [ ] With a real key (`ANTHROPIC_API_KEY` or `plugins/ClaudeChat/api-key.txt`), "hey claude wie bekomm ich diamanten" gets a real reply in persona style (short, lowercase, 1-3 lines), public and via `/msg Claude`.
 - [ ] Without a key, the requester gets the grey offline notice and the log has one clear error, no stack trace.
@@ -74,4 +76,19 @@ Checks that need a real Minecraft client or a live server. Tick them manually. E
 - [ ] With a real key and `web-search.enabled: true`, a question about current events ("claude wer hat gestern gewonnen") may trigger a search. `/claudechat usage` shows a search count and the cost includes the search price.
 - [ ] If the console does not enable web search for the key, the log shows one warning, `/claudechat status` shows "Websuche: aus (API hat das Tool abgelehnt)" and answers keep working.
 - [ ] `plugins/ClaudeChat/history.db` has a `request_log` row per request (including local refusals) and rows older than `request-log-days` disappear.
+
 ## Phase 9: Robustheit
+
+JUnit covers the logic behind each scenario (see `MemoryServiceRobustnessTest`, `AnthropicClientTest`, `ReplyDispatcherTest`, `LimitServiceTest`, `UsageServiceTest`). The items below need the real server.
+
+- [ ] Key missing: no key file and no `ANTHROPIC_API_KEY`. Asking Claude (public and `/msg`) gives the grey offline notice, the log has one error and no stack trace, and the server keeps running.
+- [ ] Key wrong: a bogus key gives the grey offline notice, the log shows `INVALID_KEY` without the key. Fix the key file and `/claudechat reload`: the next request works.
+- [ ] Network gone (block outbound HTTPS on the host, or use a bad `api.base-url`): requests fail after at most the configured timeout with the grey offline notice, `/claudechat status` shows the last error, no TPS drop. After the network is back the next request works.
+- [ ] Budget reached (`limits.daily-budget-usd: 0.001`): the "Feierabend" message appears, one admin notice only, and after a restart on the same day the budget is still used up.
+- [ ] Restart during a running request: stop the server while a request is in flight. Shutdown completes cleanly, no SQLite error, and the unfinished question is not in the history after the restart (no half pair). The same player can ask again right away.
+- [ ] Restart while lines of a reply are still scheduled: the remaining lines are not sent after the restart, no error in the log.
+- [ ] Database locked: open `plugins/ClaudeChat/history.db` with an external tool that holds a write lock and ask Claude. The reply still arrives, the log shows a "Could not store history" warning, no stack trace, no server freeze. Releasing the lock restores history writes.
+- [ ] `history.db` cannot be opened at startup (replace it with a garbage file or make it unreadable): the log shows one severe "Could not open history.db" message and the plugin disables itself, the server keeps running.
+- [ ] Two players write "claude ..." at the same moment (public and private mixed): both get their own answer, public answers do not interleave, no answer goes to the wrong player.
+- [ ] A player logs out in the middle of a multi-line private reply: the rest is dropped without an error, and after rejoining the player can ask again immediately.
+- [ ] A player logs out in the middle of a multi-line public reply: the remaining lines still play out for everyone, and the next queued public reply follows.

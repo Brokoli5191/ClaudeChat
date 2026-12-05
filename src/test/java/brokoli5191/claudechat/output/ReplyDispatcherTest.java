@@ -161,4 +161,59 @@ class ReplyDispatcherTest {
         dispatcher.submit(new ReplyDispatcher.Reply(Channel.PUBLIC, id('a'), List.of("ok"), null));
         assertEquals(List.of("a:ok"), sent);
     }
+
+    // Phase 9 scenarios
+
+    @Test
+    void twoPlayersAtOnceKeepEachOwnLineOrderAndPublicStaysSerial() {
+        UUID a = id('a');
+        UUID b = id('b');
+        online.add(a);
+        online.add(b);
+        List<String> done = new ArrayList<>();
+        dispatcher.submit(
+                new ReplyDispatcher.Reply(
+                        Channel.PUBLIC, a, List.of("a1", "a2"), () -> done.add("a")));
+        dispatcher.submit(
+                new ReplyDispatcher.Reply(
+                        Channel.PUBLIC, b, List.of("b1", "b2"), () -> done.add("b")));
+        dispatcher.submit(
+                new ReplyDispatcher.Reply(
+                        Channel.PRIVATE, b, List.of("pb1", "pb2"), () -> done.add("pb")));
+        clock.runAll();
+        List<String> publicOnly = sent.stream().filter(l -> !l.startsWith("b:p")).toList();
+        assertEquals(List.of("a:a1", "a:a2", "b:b1", "b:b2"), publicOnly);
+        assertEquals(3, done.size());
+        assertTrue(done.indexOf("a") < done.indexOf("b"));
+    }
+
+    @Test
+    void playerLeavingMidPrivateReplyReleasesInFlightAndDropsTheRest() {
+        UUID a = id('a');
+        online.add(a);
+        List<String> done = new ArrayList<>();
+        dispatcher.submit(
+                new ReplyDispatcher.Reply(
+                        Channel.PRIVATE, a, List.of("eins", "zwei", "drei"), () -> done.add("x")));
+        online.remove(a);
+        clock.runAll();
+        assertEquals(List.of("a:eins"), sent);
+        assertEquals(1, done.size(), "onDone runs exactly once so the in-flight slot is freed");
+    }
+
+    @Test
+    void shutdownWithScheduledLinesSendsNothingMoreAndClearReleasesTheQueue() {
+        UUID a = id('a');
+        online.add(a);
+        List<String> done = new ArrayList<>();
+        dispatcher.submit(
+                new ReplyDispatcher.Reply(Channel.PUBLIC, a, List.of("l1", "l2"), () -> done.add("1")));
+        dispatcher.submit(
+                new ReplyDispatcher.Reply(Channel.PUBLIC, a, List.of("q1"), () -> done.add("2")));
+        // Server stop: the scheduler discards its tasks and the plugin never runs them again.
+        clock.tasks.clear();
+        dispatcher.clear();
+        assertEquals(List.of("a:l1"), sent);
+        assertEquals(List.of("2"), done, "queued replies are released, the running one is simply lost");
+    }
 }
