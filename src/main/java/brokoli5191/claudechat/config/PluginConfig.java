@@ -106,7 +106,8 @@ public record PluginConfig(
             String busy,
             String cooldown,
             String budget,
-            String error) {}
+            String error,
+            String blocked) {}
 
     /**
      * Builds a config from a loaded section. Missing keys fall back to {@code defaults} (the
@@ -240,7 +241,8 @@ public record PluginConfig(
                             str("messages.busy"),
                             str("messages.cooldown"),
                             str("messages.budget"),
-                            str("messages.error")));
+                            str("messages.error"),
+                            str("messages.blocked")));
         }
     }
 }

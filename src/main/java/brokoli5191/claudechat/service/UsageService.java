@@ -68,8 +68,13 @@ public final class UsageService {
         if (rollover().toString().equals(persistedDay)) spent += amount;
     }
 
-    /** Books one finished request. */
-    public synchronized void record(UsageRecord usage) {
+    /** Start of the current budget day in epoch millis. */
+    public synchronized long dayStartMillis() {
+        return rollover().atStartOfDay(zone()).toInstant().toEpochMilli();
+    }
+
+    /** Books one finished request and returns its cost in USD (0 when a price is missing). */
+    public synchronized double record(UsageRecord usage) {
         LocalDate d = rollover();
         Double c = cost(usage, pricing.get());
         if (c == null) {
@@ -78,6 +83,7 @@ public final class UsageService {
         }
         spent += c;
         store.add(d.toString(), usage, c);
+        return c;
     }
 
     public synchronized double spentToday() {
@@ -113,7 +119,8 @@ public final class UsageService {
         return day;
     }
 
-    private ZoneId zone() {
+    /** The budget time zone (falls back to Europe/Vienna when invalid). */
+    public ZoneId zone() {
         String id = limits.get().budgetTimezone();
         try {
             return ZoneId.of(id);

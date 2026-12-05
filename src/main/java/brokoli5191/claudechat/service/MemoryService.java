@@ -4,6 +4,8 @@ import brokoli5191.claudechat.config.PluginConfig;
 import brokoli5191.claudechat.model.ChatTurn;
 import brokoli5191.claudechat.storage.SQLiteStorage;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -18,6 +20,7 @@ public final class MemoryService implements AutoCloseable {
     private final SQLiteStorage storage;
     private final Supplier<PluginConfig.Memory> config;
     private final Consumer<String> warn;
+    private final Map<UUID, String> blocked = new ConcurrentHashMap<>();
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor(
                     r -> {
@@ -99,6 +102,114 @@ public final class MemoryService implements AutoCloseable {
                         },
                         executor)
                 .exceptionally(e -> null);
+    }
+
+    /** Runs a storage call on the SQLite thread. Failures are logged and give the fallback. */
+    private <T> CompletableFuture<T> call(String what, Sql<T> sql, T fallback) {
+        return CompletableFuture.supplyAsync(
+                        () -> {
+                            try {
+                                return sql.run(storage);
+                            } catch (Exception e) {
+                                warn.accept("Could not " + what + ": " + e.getMessage());
+                                return fallback;
+                            }
+                        },
+                        executor)
+                .exceptionally(e -> fallback);
+    }
+
+    @FunctionalInterface
+    private interface Sql<T> {
+        T run(SQLiteStorage storage) throws Exception;
+    }
+
+    /** Loads the block list from the database into RAM. Call once at startup. */
+    public CompletableFuture<Void> loadBlocked() {
+        return call("read the block list", SQLiteStorage::loadBlocked, Map.<UUID, String>of())
+                .thenAccept(
+                        m -> {
+                            blocked.clear();
+                            blocked.putAll(m);
+                        });
+    }
+
+    /** Whether the player is blocked. Reads RAM only, safe on the main thread. */
+    public boolean isBlocked(UUID player) {
+        return blocked.containsKey(player);
+    }
+
+    /** Names of blocked players, for tab completion. */
+    public List<String> blockedNames() {
+        return List.copyOf(blocked.values());
+    }
+
+    /** Blocks at once in RAM, persists asynchronously. */
+    public CompletableFuture<Void> block(UUID player, String name) {
+        blocked.put(player, name);
+        long now = System.currentTimeMillis();
+        return call(
+                "store the block", s -> {
+                    s.block(player, name, now);
+                    return null;
+                }, null);
+    }
+
+    /** Unblocks at once in RAM, persists asynchronously. Completes with whether they were blocked. */
+    public CompletableFuture<Boolean> unblock(UUID player) {
+        boolean was = blocked.remove(player) != null;
+        return call("remove the block", s -> s.unblock(player), false).thenApply(db -> was || db);
+    }
+
+    /** Deletes the private history of a player. Completes with the number of removed pairs. */
+    public CompletableFuture<Integer> deleteHistory(UUID player) {
+        return call("delete the history", s -> s.deleteHistory(player), 0);
+    }
+
+    /** A UUID for a name seen before, or null. */
+    public CompletableFuture<UUID> findUuid(String name) {
+        for (Map.Entry<UUID, String> e : blocked.entrySet()) {
+            if (e.getValue().equalsIgnoreCase(name)) return CompletableFuture.completedFuture(e.getKey());
+        }
+        return call("look up a player", s -> s.findUuidByName(name), null);
+    }
+
+    /** Writes one request-log row (spec 9). */
+    public CompletableFuture<Void> logRequest(
+            UUID player,
+            String name,
+            String channel,
+            String mode,
+            String request,
+            brokoli5191.claudechat.model.UsageRecord usage,
+            double costUsd,
+            int retentionDays) {
+        long now = System.currentTimeMillis();
+        return call(
+                "write the request log", s -> {
+                    s.logRequest(now, player, name, channel, mode, request, usage, costUsd, retentionDays);
+                    return null;
+                }, null);
+    }
+
+    public CompletableFuture<SQLiteStorage.Totals> totalsSince(UUID player, long sinceMillis) {
+        return call(
+                "read usage",
+                s -> s.totalsSince(player, sinceMillis),
+                new SQLiteStorage.Totals(0, 0, 0, 0, 0, 0, 0));
+    }
+
+    public CompletableFuture<List<SQLiteStorage.PlayerTotals>> totalsByPlayer(
+            long todayStartMillis, long sinceMillis) {
+        return call(
+                "read usage",
+                s -> s.totalsByPlayer(todayStartMillis, sinceMillis),
+                List.<SQLiteStorage.PlayerTotals>of());
+    }
+
+    /** Database size in bytes (file system only). */
+    public CompletableFuture<Long> dbSizeBytes() {
+        return call("read the database size", s -> s.sizeBytes(), -1L);
     }
 
     /** Waits up to 5 seconds for pending writes, then closes the database. */

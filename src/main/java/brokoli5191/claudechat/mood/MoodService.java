@@ -121,6 +121,45 @@ public final class MoodService {
         sulkEnded.clear();
     }
 
+    /** One player's mood state for {@code /claudechat mood}. */
+    public record PlayerState(
+            UUID player,
+            boolean sulking,
+            int sulkAttempts,
+            long sulkMinutes,
+            boolean redirected,
+            long refuseCooldownMinutesLeft) {}
+
+    /** Snapshot of everyone with a sulk, a pending redirect or a running refuse cooldown. */
+    public synchronized List<PlayerState> snapshot() {
+        PluginConfig.Mood cfg = mood.get();
+        long now = clock.millis();
+        java.util.Set<UUID> ids = new java.util.LinkedHashSet<>();
+        ids.addAll(sulking.keySet());
+        ids.addAll(redirected.keySet());
+        ids.addAll(sulkEnded.keySet());
+        List<PlayerState> out = new ArrayList<>();
+        for (UUID id : ids) {
+            Sulk s = sulking.get(id);
+            Long ended = sulkEnded.get(id);
+            long left = 0;
+            if (ended != null) {
+                long remaining = cfg.refuseCooldownMinutes() * 60_000L - (now - ended);
+                if (remaining > 0) left = (remaining + 59_999) / 60_000;
+            }
+            if (s == null && !redirected.containsKey(id) && left == 0) continue;
+            out.add(
+                    new PlayerState(
+                            id,
+                            s != null,
+                            s == null ? 0 : s.attempts(),
+                            s == null ? 0 : Math.max(0, (now - s.since()) / 60_000L),
+                            redirected.containsKey(id),
+                            left));
+        }
+        return out;
+    }
+
     private void endSulk(UUID player, long now) {
         sulking.remove(player);
         sulkEnded.put(player, now);

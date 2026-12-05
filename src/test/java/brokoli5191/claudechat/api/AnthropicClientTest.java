@@ -358,6 +358,15 @@ class AnthropicClientTest {
     }
 
     @Test
+    void unrelated400MentioningToolDoesNotDisableWebSearch() throws Exception {
+        respond(400, error("invalid_request_error", "messages.1: tool_use ids must be unique"));
+        assertEquals(ApiResult.Kind.BAD_REQUEST, failure(call()).kind());
+        assertEquals(1, seen.size());
+        assertFalse(client.webSearchDisabledAtRuntime());
+        assertTrue(warnings.isEmpty());
+    }
+
+    @Test
     void otherBadRequestIsReported() throws Exception {
         respond(400, error("invalid_request_error", "messages: something odd"));
         ApiResult.Failure f = failure(call());

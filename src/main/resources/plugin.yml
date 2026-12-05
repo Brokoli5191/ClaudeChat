@@ -7,3 +7,13 @@ website: cowsay.win
 description: Puts Claude into the server chat as a grumpy player.
 libraries:
   - org.xerial:sqlite-jdbc:${sqliteVersion}
+permissions:
+  claudechat.use:
+    description: Talk to Claude and use the basic /claudechat commands.
+    default: true
+  claudechat.admin:
+    description: Manage ClaudeChat (block, reload, mood, debug, usage all, reset others).
+    default: op
+  claudechat.bypass.cooldown:
+    description: Skip the per-player request cooldown.
+    default: op

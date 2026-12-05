@@ -195,7 +195,13 @@ public final class AnthropicClient {
                             + "). Switching to adaptive thinking for this run.");
             return attempt(request, key, false);
         }
-        boolean mentionsTool = m.contains("web_search") || m.contains("web search") || m.contains("tool");
+        // Only errors about the web search tool itself count. A bare "tool" would also match
+        // unrelated 400s (e.g. about tool_use blocks) and switch search off for the whole run.
+        boolean mentionsTool =
+                m.contains("web_search")
+                        || m.contains("web search")
+                        || m.startsWith("tools.")
+                        || m.contains(" tools.");
         if (toolSent && mentionsTool && webSearchDisabled.compareAndSet(false, true)) {
             warn.accept(
                     "API rejected the web search tool ("

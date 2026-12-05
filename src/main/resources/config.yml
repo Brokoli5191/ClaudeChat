@@ -120,3 +120,4 @@ messages:
   cooldown: "Kurz warten, {seconds}s."
   budget: "Claude hat für heute Feierabend."
   error: "Da ist was schiefgelaufen, versuch's nochmal."
+  blocked: "Claude spricht nicht mit dir."

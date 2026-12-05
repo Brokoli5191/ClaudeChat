@@ -13,6 +13,7 @@ import brokoli5191.claudechat.format.ChatTemplate;
 import brokoli5191.claudechat.format.ReplyFormatter;
 import brokoli5191.claudechat.model.Channel;
 import brokoli5191.claudechat.model.ClaudeRequest;
+import brokoli5191.claudechat.model.UsageRecord;
 import brokoli5191.claudechat.output.Humanizer;
 import brokoli5191.claudechat.output.OutputSplitter;
 import brokoli5191.claudechat.output.ReplyDispatcher;
@@ -65,6 +66,7 @@ public final class ChatService {
     private final MoodService mood;
     private final LimitService limits;
     private final UsageService usage;
+    private final DiagnosticsService diagnostics;
     private Output output;
 
     public ChatService(
@@ -74,8 +76,10 @@ public final class ChatService {
             EventFeed events,
             MoodService mood,
             LimitService limits,
-            UsageService usage) {
+            UsageService usage,
+            DiagnosticsService diagnostics) {
         this.plugin = plugin;
+        this.diagnostics = diagnostics;
         this.limits = limits;
         this.usage = usage;
         this.memory = memory;
@@ -126,6 +130,13 @@ public final class ChatService {
     /** Main thread only. */
     private void handleOnMain(ClaudeRequest request, List<String> chat) {
         UUID id = request.playerId();
+        if (memory.isBlocked(id)) {
+            // Public chat is ignored silently, /msg gets a grey notice (spec 9).
+            if (request.channel() == Channel.PRIVATE) {
+                systemMessage(request, plugin.pluginConfig().messages().blocked());
+            }
+            return;
+        }
         int wait = limits.cooldown(id, hasPermission(id, "claudechat.bypass.cooldown"));
         if (wait > 0) {
             // Public chat is ignored silently, /msg gets a grey notice (spec 2.4).
@@ -187,6 +198,7 @@ public final class ChatService {
             ClaudeRequest request, List<String> chat, Runnable release, Runnable releasePermit) {
         MoodService.Decision decision =
                 mood.decide(request.playerId(), request.playerName(), request.text());
+        diagnostics.mode(decision.mode());
         if (decision.mode() == Mode.REFUSE || decision.mode() == Mode.REDIRECT) {
             releasePermit.run();
             String line =
@@ -195,6 +207,7 @@ public final class ChatService {
                             : plugin.redirects()
                                     .next(FALLBACK_REDIRECT)
                                     .replace("{alias}", decision.alias());
+            logRequest(request, decision.mode(), UsageRecord.EMPTY, 0.0);
             // Local outcome, no API call. The pair goes into the history (spec 6.1).
             Bukkit.getScheduler().runTask(plugin, () -> reply(request, line, true, release));
             return;
@@ -210,19 +223,28 @@ public final class ChatService {
                                 request.playerName(),
                                 request.channel(),
                                 request.text()));
+        long[] started = {0};
         memory.history(request.playerId())
                 .thenCompose(
-                        history ->
-                                client.send(
-                                        new AnthropicClient.Request(
-                                                request.playerId(),
-                                                plugin.systemPrompt(),
-                                                history,
-                                                userTurn)))
+                        history -> {
+                            started[0] = System.nanoTime();
+                            return client.send(
+                                    new AnthropicClient.Request(
+                                            request.playerId(),
+                                            plugin.systemPrompt(),
+                                            history,
+                                            userTurn));
+                        })
                 .whenComplete(
                         (result, error) -> {
                             releasePermit.run();
-                            if (result instanceof ApiResult.Success ok) usage.record(ok.usage());
+                            if (started[0] != 0 && result != null) {
+                                diagnostics.latency((System.nanoTime() - started[0]) / 1_000_000L);
+                            }
+                            if (result instanceof ApiResult.Success ok) {
+                                double cost = usage.record(ok.usage());
+                                logRequest(request, decision.mode(), ok.usage(), cost);
+                            }
                             try {
                                 Bukkit.getScheduler()
                                         .runTask(
@@ -233,6 +255,30 @@ public final class ChatService {
                                 release.run();
                             }
                         });
+    }
+
+    private void logRequest(ClaudeRequest request, Mode mode, UsageRecord usageRecord, double cost) {
+        memory.logRequest(
+                request.playerId(),
+                request.playerName(),
+                request.channel().name(),
+                mode.name(),
+                request.text(),
+                usageRecord,
+                cost,
+                plugin.pluginConfig().requestLogDays());
+    }
+
+    public AnthropicClient client() {
+        return client;
+    }
+
+    public LimitService limits() {
+        return limits;
+    }
+
+    public UsageService usage() {
+        return usage;
     }
 
     /** Main thread only. */
@@ -285,6 +331,7 @@ public final class ChatService {
             Throwable error,
             Runnable release) {
         if (error != null || result == null) {
+            diagnostics.error("unexpected failure: " + error);
             plugin.getLogger().warning("API request failed unexpectedly: " + error);
             systemMessage(request, plugin.pluginConfig().messages().error());
             release.run();
@@ -297,6 +344,7 @@ public final class ChatService {
                 String text = parsed.text();
                 boolean refuse = ok.localRefusal();
                 if (!refuse && output().roleBreak().matches(text)) {
+                    diagnostics.roleBreak();
                     plugin.getLogger()
                             .fine("Role break in reply, request " + ok.requestId() + ". Replaced.");
                     refuse = true;
@@ -312,6 +360,7 @@ public final class ChatService {
                         release);
             }
             case ApiResult.Failure f -> {
+                diagnostics.error(f.kind() + " (" + f.detail() + ")");
                 plugin.getLogger()
                         .warning(
                                 "API call failed: "

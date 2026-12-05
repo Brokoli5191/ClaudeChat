@@ -1,7 +1,10 @@
 package brokoli5191.claudechat.storage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import brokoli5191.claudechat.model.ChatTurn;
 import java.nio.file.Path;
@@ -16,6 +19,64 @@ class SQLiteStorageTest {
     @TempDir Path dir;
     private final UUID max = UUID.randomUUID();
     private final UUID sanax = UUID.randomUUID();
+
+    @Test
+    void blockListSurvivesReopenAndUnblocks() throws Exception {
+        Path db = dir.resolve("b.db");
+        try (SQLiteStorage s = new SQLiteStorage(db)) {
+            s.block(max, "Max", 1);
+            s.block(sanax, "_Sanax", 2);
+        }
+        try (SQLiteStorage s = new SQLiteStorage(db)) {
+            assertEquals(2, s.loadBlocked().size());
+            assertEquals(max, s.findUuidByName("max"));
+            assertTrue(s.unblock(max));
+            assertFalse(s.unblock(max));
+            assertEquals(java.util.Map.of(sanax, "_Sanax"), s.loadBlocked());
+            assertNull(s.findUuidByName("nobody"));
+        }
+    }
+
+    @Test
+    void deleteHistoryOnlyAffectsOnePlayer() throws Exception {
+        try (SQLiteStorage s = new SQLiteStorage(dir.resolve("d.db"))) {
+            s.append(max, "Max", new ChatTurn("a", "b"), 10, 0, 1);
+            s.append(max, "Max", new ChatTurn("c", "d"), 10, 0, 2);
+            s.append(sanax, "_Sanax", new ChatTurn("e", "f"), 10, 0, 3);
+            assertEquals(2, s.deleteHistory(max));
+            assertEquals(List.of(), s.load(max, 10));
+            assertEquals(1, s.load(sanax, 10).size());
+        }
+    }
+
+    @Test
+    void requestLogTotalsAndRetention() throws Exception {
+        long day = 86_400_000L;
+        long now = 100 * day;
+        try (SQLiteStorage s = new SQLiteStorage(dir.resolve("r.db"))) {
+            var u = new brokoli5191.claudechat.model.UsageRecord(10, 5, 1, 2, 1);
+            s.logRequest(now - 40 * day, max, "Max", "PUBLIC", "ANSWER", "old", u, 0.5, 30);
+            s.logRequest(now - 2 * day, max, "Max", "PRIVATE", "ANSWER", "mid", u, 0.25, 30);
+            s.logRequest(now, max, "Max", "PUBLIC", "REFUSE", "today", u, 0.125, 30);
+            s.logRequest(now, sanax, "_Sanax", "PUBLIC", "REFUSE", "x", u, 0.0625, 30);
+            // The first insert purged nothing yet (nowMillis - lastPurge) only after 1 hour.
+            var all = s.totalsSince(max, 0);
+            assertEquals(2, all.requests(), "the 40 day old row is purged on the first hourly sweep");
+            assertEquals(0.375, all.costUsd(), 1e-9);
+            assertEquals(20, all.inputTokens());
+            assertEquals(2, all.webSearches());
+            var today = s.totalsSince(max, now - day);
+            assertEquals(1, today.requests());
+            var rows = s.totalsByPlayer(now - day, now - 30 * day);
+            assertEquals(2, rows.size());
+            assertEquals("Max", rows.get(0).name());
+            assertEquals(1, rows.get(0).requestsToday());
+            assertEquals(0.125, rows.get(0).costToday(), 1e-9);
+            assertEquals(2, rows.get(0).requests30());
+            assertEquals(0.375, rows.get(0).cost30(), 1e-9);
+            assertTrue(s.sizeBytes() > 0);
+        }
+    }
 
     @Test
     void historySurvivesReopen() throws Exception {

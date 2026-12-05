@@ -61,4 +61,17 @@ Checks that need a real Minecraft client or a live server. Tick them manually. E
 - [ ] Spam test (several players pasting "claude hi" repeatedly): no TPS drop.
 - [ ] A player who quits in the middle of a multi-line private reply can ask again after rejoining (in-flight is released).
 ## Phase 8: Commands und Websuche
+- [ ] `/claudechat status` (as a normal player) shows version, key source, model, web search state, last API error and the budget of today.
+- [ ] `/claudechat reset` deletes your own history: ask something, `/claudechat reset`, then "claude was hab ich dich gefragt" has no memory. A sulk or pending "frag joe" state is gone too.
+- [ ] `/claudechat usage` shows your requests and tokens for today and in total. `/claudechat usage all` is refused for non-ops and shows cost per player (today / 30 days) for ops.
+- [ ] A non-op sees only `status`, `reset` and `usage` in tab completion. Ops also see `block`, `unblock`, `mood`, `reload`, `debug`, `usage all` and `reset <player>`.
+- [ ] `/claudechat block <player>` (tab completion lists online players): the blocked player writing "claude ..." in public chat gets no reaction at all, `/msg Claude hi` gets the grey "Claude spricht nicht mit dir." Both stay blocked after a server restart. `/claudechat unblock <player>` (tab completion lists blocked names) reverses it. Blocking an unknown name gives a grey "unbekannt" message.
+- [ ] `/claudechat reset <player>` as op clears that player's history.
+- [ ] `/claudechat mood` shows a sulking player with attempts, a pending redirect, a running refuse cooldown, the mode counts of today and the role breaks of today.
+- [ ] `/claudechat debug` shows in-flight players, semaphore use, last errors, latencies and the database size.
+- [ ] `/claudechat reload` after editing `config.yml`, `persona.md`, `knowledge.md`, `refusals.txt`, `redirects.txt` or the key file applies each change without restart (for example a new refusal line shows up, a changed `chat-format.public` is used). A broken `config.yml` keeps the old settings and says so.
+- [ ] Reloading several times without a key logs the missing-key error only once. Adding the key and reloading logs the key source, and removing it again logs the error once more.
+- [ ] With a real key and `web-search.enabled: true`, a question about current events ("claude wer hat gestern gewonnen") may trigger a search. `/claudechat usage` shows a search count and the cost includes the search price.
+- [ ] If the console does not enable web search for the key, the log shows one warning, `/claudechat status` shows "Websuche: aus (API hat das Tool abgelehnt)" and answers keep working.
+- [ ] `plugins/ClaudeChat/history.db` has a `request_log` row per request (including local refusals) and rows older than `request-log-days` disappear.
 ## Phase 9: Robustheit

@@ -1,5 +1,6 @@
 package brokoli5191.claudechat;
 
+import brokoli5191.claudechat.command.ClaudeChatCommand;
 import brokoli5191.claudechat.config.ApiKeyLoader;
 import brokoli5191.claudechat.config.PluginConfig;
 import brokoli5191.claudechat.listener.ChatTriggerListener;
@@ -11,6 +12,7 @@ import brokoli5191.claudechat.mood.LinePool;
 import brokoli5191.claudechat.service.PromptBuilder;
 import brokoli5191.claudechat.service.ChannelContext;
 import brokoli5191.claudechat.service.ChatService;
+import brokoli5191.claudechat.service.DiagnosticsService;
 import brokoli5191.claudechat.service.LimitService;
 import brokoli5191.claudechat.service.MemoryService;
 import brokoli5191.claudechat.service.UsageService;
@@ -34,6 +36,8 @@ public final class ClaudeChatPlugin extends JavaPlugin {
 
     private volatile PluginConfig pluginConfig;
     private volatile ApiKeyLoader.Result apiKey;
+    /** The missing-key error is logged once per outage, not on every reload (spec 7). */
+    private boolean missingKeyLogged;
     private MemoryService memory;
     private ChannelContext channelContext;
     private volatile String systemPrompt = "";
@@ -83,8 +87,12 @@ public final class ClaudeChatPlugin extends JavaPlugin {
         String today = usage.today();
         memory.dailyCost(today).thenAccept(amount -> usage.seed(today, amount));
         LimitService limits = new LimitService(() -> pluginConfig.limits(), clock);
+        memory.loadBlocked();
+        DiagnosticsService diagnostics = new DiagnosticsService(clock, usage::zone);
         ChatService chat =
-                new ChatService(this, memory, channelContext, eventFeed, mood, limits, usage);
+                new ChatService(
+                        this, memory, channelContext, eventFeed, mood, limits, usage, diagnostics);
+        new ClaudeChatCommand(this, chat, memory, mood, diagnostics).register();
         getServer().getPluginManager().registerEvents(new ServerEventListener(this, eventFeed), this);
         getServer()
                 .getPluginManager()
@@ -98,8 +106,11 @@ public final class ClaudeChatPlugin extends JavaPlugin {
         if (memory != null) memory.close();
     }
 
-    /** Re-reads config.yml and the API key. Later phases add the other files. */
-    public void reloadAll() {
+    /**
+     * Re-reads config.yml, persona.md, knowledge.md, refusals.txt, redirects.txt and the API key
+     * (spec 10). Throws before touching any state when the config cannot be built.
+     */
+    public synchronized void reloadAll() {
         reloadConfig();
         YamlConfiguration defaults = new YamlConfiguration();
         try (Reader r =
@@ -114,8 +125,10 @@ public final class ClaudeChatPlugin extends JavaPlugin {
 
         apiKey = ApiKeyLoader.load(System::getenv, getDataFolder().toPath());
         if (apiKey.present()) {
+            missingKeyLogged = false;
             getLogger().info("API key loaded from " + apiKey.source().orElseThrow() + ".");
-        } else {
+        } else if (!missingKeyLogged) {
+            missingKeyLogged = true;
             getLogger()
                     .severe(
                             "No Anthropic API key found. ClaudeChat stays active but will answer"

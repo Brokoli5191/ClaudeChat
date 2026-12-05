@@ -192,6 +192,29 @@ class MoodServiceTest {
     }
 
     @Test
+    void snapshotListsSulkRedirectAndCooldown() {
+        UUID sulker = UUID.randomUUID();
+        UUID redirected = UUID.randomUUID();
+        UUID cooled = UUID.randomUUID();
+        // refuse roll 0.0, redirect roll 0.20 (inside the 0.15..0.25 band), refuse roll 0.0
+        MoodService s = service(new Scripted(0.0, 0.20, 0.0, 0.0), List.of("_Sanax"));
+        assertEquals(Mode.REFUSE, s.decide(sulker, "A", "q").mode());
+        assertEquals(Mode.REDIRECT, s.decide(redirected, "B", "q").mode());
+        assertEquals(Mode.REFUSE, s.decide(cooled, "C", "q").mode());
+        s.yielded(cooled);
+        clock.now = clock.now.plusSeconds(120);
+        var byId = new java.util.HashMap<UUID, MoodService.PlayerState>();
+        s.snapshot().forEach(st -> byId.put(st.player(), st));
+        assertTrue(byId.get(sulker).sulking());
+        assertEquals(2, byId.get(sulker).sulkMinutes());
+        assertTrue(byId.get(redirected).redirected());
+        assertFalse(byId.get(cooled).sulking());
+        assertEquals(8, byId.get(cooled).refuseCooldownMinutesLeft());
+        s.resetAll();
+        assertTrue(s.snapshot().isEmpty());
+    }
+
+    @Test
     void disabledMoodAlwaysAnswers() {
         PluginConfig.Mood off = new PluginConfig.Mood(false, 1, 0, 10, 5, 6);
         assertEquals(
