@@ -1,0 +1,9 @@
+name: ClaudeChat
+version: '${version}'
+main: brokoli5191.claudechat.ClaudeChatPlugin
+api-version: "26.3"
+author: Brokoli5191
+website: cowsay.win
+description: Puts Claude into the server chat as a grumpy player.
+libraries:
+  - org.xerial:sqlite-jdbc:${sqliteVersion}
