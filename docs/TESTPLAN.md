@@ -50,5 +50,15 @@ Checks that need a real Minecraft client or a live server. Tick them manually. E
 - [ ] Advancement (chat-announced only), join, quit and sleeping in a bed show up as events, and each can be switched off in `events:`. Events are not listed after 60 minutes.
 - [ ] Claude never comments on events unprompted.
 ## Phase 7: Limits
+- [ ] Two public "claude ..." messages from one player within 5 s: the second is ignored silently. Two `/msg Claude` within 5 s: the second gives a grey "Kurz warten, Ns." message.
+- [ ] An op (permission `claudechat.bypass.cooldown`) is not slowed by the cooldown.
+- [ ] While an answer is still being typed out, a new request from the same player gets a short line from `messages.typing` ("mom", "chill") instead of a second answer. The two answers never interleave.
+- [ ] Refusals and "frag joe" redirects also start the cooldown.
+- [ ] With four players asking at the same moment, the fourth gets the grey busy message, and can ask again a moment later.
+- [ ] Set `limits.daily-budget-usd: 0.001`, ask once or twice: afterwards players get the grey "Feierabend" message and an online admin gets a single notice (not one per request).
+- [ ] After a restart on the same day the budget is still used up (`daily_usage` in history.db).
+- [ ] Remove one price under `pricing:` and reload or restart: the log warns once and all requests are blocked.
+- [ ] Spam test (several players pasting "claude hi" repeatedly): no TPS drop.
+- [ ] A player who quits in the middle of a multi-line private reply can ask again after rejoining (in-flight is released).
 ## Phase 8: Commands und Websuche
 ## Phase 9: Robustheit

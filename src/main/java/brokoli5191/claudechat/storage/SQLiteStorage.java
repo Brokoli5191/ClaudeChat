@@ -1,6 +1,7 @@
 package brokoli5191.claudechat.storage;
 
 import brokoli5191.claudechat.model.ChatTurn;
+import brokoli5191.claudechat.model.UsageRecord;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,6 +39,15 @@ public final class SQLiteStorage implements AutoCloseable {
                             + " user_text TEXT NOT NULL, assistant_text TEXT NOT NULL,"
                             + " created_at INTEGER NOT NULL)");
             st.execute("CREATE INDEX IF NOT EXISTS turns_by_player ON turns (uuid, id)");
+            st.execute(
+                    "CREATE TABLE IF NOT EXISTS daily_usage ("
+                            + "day TEXT PRIMARY KEY, cost_usd REAL NOT NULL DEFAULT 0,"
+                            + " requests INTEGER NOT NULL DEFAULT 0,"
+                            + " input_tokens INTEGER NOT NULL DEFAULT 0,"
+                            + " output_tokens INTEGER NOT NULL DEFAULT 0,"
+                            + " cache_read_tokens INTEGER NOT NULL DEFAULT 0,"
+                            + " cache_write_tokens INTEGER NOT NULL DEFAULT 0,"
+                            + " web_searches INTEGER NOT NULL DEFAULT 0)");
         }
     }
 
@@ -122,6 +132,43 @@ public final class SQLiteStorage implements AutoCloseable {
             throw e;
         } finally {
             connection.setAutoCommit(previous);
+        }
+    }
+
+    /** Money spent on the given day (ISO date in the budget time zone), 0 when unknown. */
+    public double dailyCost(String day) throws SQLException {
+        try (PreparedStatement ps =
+                connection.prepareStatement("SELECT cost_usd FROM daily_usage WHERE day = ?")) {
+            ps.setString(1, day);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getDouble(1) : 0.0;
+            }
+        }
+    }
+
+    /** Adds one request's usage and cost to the day's totals. */
+    public void addDailyUsage(String day, UsageRecord usage, double costUsd) throws SQLException {
+        try (PreparedStatement ps =
+                connection.prepareStatement(
+                        "INSERT INTO daily_usage (day, cost_usd, requests, input_tokens, output_tokens,"
+                                + " cache_read_tokens, cache_write_tokens, web_searches)"
+                                + " VALUES (?, ?, 1, ?, ?, ?, ?, ?)"
+                                + " ON CONFLICT(day) DO UPDATE SET"
+                                + " cost_usd = cost_usd + excluded.cost_usd,"
+                                + " requests = requests + 1,"
+                                + " input_tokens = input_tokens + excluded.input_tokens,"
+                                + " output_tokens = output_tokens + excluded.output_tokens,"
+                                + " cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,"
+                                + " cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens,"
+                                + " web_searches = web_searches + excluded.web_searches")) {
+            ps.setString(1, day);
+            ps.setDouble(2, costUsd);
+            ps.setLong(3, usage.inputTokens());
+            ps.setLong(4, usage.outputTokens());
+            ps.setLong(5, usage.cacheReadTokens());
+            ps.setLong(6, usage.cacheWriteTokens());
+            ps.setLong(7, usage.webSearchRequests());
+            ps.executeUpdate();
         }
     }
 

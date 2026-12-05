@@ -71,6 +71,36 @@ public final class MemoryService implements AutoCloseable {
                 .exceptionally(e -> null);
     }
 
+    /** Money spent on a day, read on the SQLite thread. Completes with 0 when the DB fails. */
+    public CompletableFuture<Double> dailyCost(String day) {
+        return CompletableFuture.supplyAsync(
+                        () -> {
+                            try {
+                                return storage.dailyCost(day);
+                            } catch (Exception e) {
+                                warn.accept("Could not read daily usage: " + e.getMessage());
+                                return 0.0;
+                            }
+                        },
+                        executor)
+                .exceptionally(e -> 0.0);
+    }
+
+    /** Adds one request to the day's usage totals. Failures are logged only. */
+    public CompletableFuture<Void> addDailyUsage(
+            String day, brokoli5191.claudechat.model.UsageRecord usage, double costUsd) {
+        return CompletableFuture.runAsync(
+                        () -> {
+                            try {
+                                storage.addDailyUsage(day, usage, costUsd);
+                            } catch (Exception e) {
+                                warn.accept("Could not store daily usage: " + e.getMessage());
+                            }
+                        },
+                        executor)
+                .exceptionally(e -> null);
+    }
+
     /** Waits up to 5 seconds for pending writes, then closes the database. */
     @Override
     public void close() {

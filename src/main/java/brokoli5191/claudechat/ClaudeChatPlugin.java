@@ -11,7 +11,9 @@ import brokoli5191.claudechat.mood.LinePool;
 import brokoli5191.claudechat.service.PromptBuilder;
 import brokoli5191.claudechat.service.ChannelContext;
 import brokoli5191.claudechat.service.ChatService;
+import brokoli5191.claudechat.service.LimitService;
 import brokoli5191.claudechat.service.MemoryService;
+import brokoli5191.claudechat.service.UsageService;
 import brokoli5191.claudechat.storage.SQLiteStorage;
 import java.io.InputStreamReader;
 import java.io.Reader;
@@ -69,7 +71,20 @@ public final class ClaudeChatPlugin extends JavaPlugin {
                         () -> Bukkit.getOnlinePlayers().stream().map(p -> p.getName()).toList(),
                         new Random(),
                         java.time.Clock.systemUTC());
-        ChatService chat = new ChatService(this, memory, channelContext, eventFeed, mood);
+        java.time.Clock clock = java.time.Clock.systemUTC();
+        UsageService usage =
+                new UsageService(
+                        () -> pluginConfig.limits(),
+                        () -> pluginConfig.pricing(),
+                        clock,
+                        getLogger()::warning,
+                        (day, u, cost) -> memory.addDailyUsage(day, u, cost));
+        // Pick up what was spent earlier today before a restart (async, never on the main thread).
+        String today = usage.today();
+        memory.dailyCost(today).thenAccept(amount -> usage.seed(today, amount));
+        LimitService limits = new LimitService(() -> pluginConfig.limits(), clock);
+        ChatService chat =
+                new ChatService(this, memory, channelContext, eventFeed, mood, limits, usage);
         getServer().getPluginManager().registerEvents(new ServerEventListener(this, eventFeed), this);
         getServer()
                 .getPluginManager()

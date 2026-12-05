@@ -20,6 +20,8 @@ import brokoli5191.claudechat.output.RoleBreakDetector;
 import java.net.http.HttpClient;
 import java.util.List;
 import java.util.Random;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -28,13 +30,17 @@ import org.bukkit.entity.Player;
 
 /**
  * Entry point for every addressed message: rolls the mood, asks the API (unless the mood answers
- * locally) and sends the reply through the output pipeline. Limits (phase 7) are not wired yet.
+ * locally) and sends the reply through the output pipeline. Cooldown, in-flight, global
+ * concurrency and the daily budget are enforced here (spec 8).
  */
 public final class ChatService {
 
     private static final String FALLBACK_REFUSAL = "na";
 
     private static final String FALLBACK_REDIRECT = "frag {alias}";
+
+    private static final String BUDGET_ADMIN_NOTICE =
+            "ClaudeChat: Tagesbudget erreicht (%.2f von %.2f USD). Anfragen sind bis Mitternacht gesperrt.";
 
     private static final String DEFAULT_PUBLIC = "&7[&cAI&7] &f{name}&7: &f{message}";
 
@@ -57,6 +63,8 @@ public final class ChatService {
     private final ChannelContext context;
     private final EventFeed events;
     private final MoodService mood;
+    private final LimitService limits;
+    private final UsageService usage;
     private Output output;
 
     public ChatService(
@@ -64,8 +72,12 @@ public final class ChatService {
             MemoryService memory,
             ChannelContext context,
             EventFeed events,
-            MoodService mood) {
+            MoodService mood,
+            LimitService limits,
+            UsageService usage) {
         this.plugin = plugin;
+        this.limits = limits;
+        this.usage = usage;
         this.memory = memory;
         this.context = context;
         this.events = events;
@@ -95,11 +107,88 @@ public final class ChatService {
         }
     }
 
-    /** Safe to call from any thread. */
+    /** Safe to call from any thread, the work continues on the main thread. */
     public void handle(ClaudeRequest request) {
+        // Snapshot now, before later chat lines arrive (also while hopping to the main thread).
+        List<String> chat = request.channel() == Channel.PUBLIC ? context.snapshot() : List.of();
+        if (Bukkit.isPrimaryThread()) {
+            handleOnMain(request, chat);
+            return;
+        }
+        // Player lookups and permission checks belong on the main thread (spec 8).
+        try {
+            Bukkit.getScheduler().runTask(plugin, () -> handleOnMain(request, chat));
+        } catch (RuntimeException e) {
+            // Plugin disabled meanwhile: drop the request.
+        }
+    }
+
+    /** Main thread only. */
+    private void handleOnMain(ClaudeRequest request, List<String> chat) {
+        UUID id = request.playerId();
+        int wait = limits.cooldown(id, hasPermission(id, "claudechat.bypass.cooldown"));
+        if (wait > 0) {
+            // Public chat is ignored silently, /msg gets a grey notice (spec 2.4).
+            if (request.channel() == Channel.PRIVATE) {
+                systemMessage(
+                        request,
+                        plugin.pluginConfig()
+                                .messages()
+                                .cooldown()
+                                .replace("{seconds}", Integer.toString(wait)));
+            }
+            return;
+        }
+        if (!limits.beginRequest(id)) {
+            // Still typing the previous answer: answer in role, no API call (spec 2.4).
+            List<String> typing = plugin.pluginConfig().messages().typing();
+            if (!typing.isEmpty()) {
+                String line = typing.get(random.nextInt(typing.size()));
+                Bukkit.getScheduler().runTask(plugin, () -> reply(request, line, false, null));
+            }
+            return;
+        }
+        AtomicBoolean released = new AtomicBoolean();
+        Runnable release =
+                () -> {
+                    if (released.compareAndSet(false, true)) limits.endRequest(id);
+                };
+        try {
+            if (usage.blocked()) {
+                systemMessage(request, plugin.pluginConfig().messages().budget());
+                notifyAdminsOnce();
+                release.run();
+                return;
+            }
+            if (!limits.tryAcquireGlobal()) {
+                systemMessage(request, plugin.pluginConfig().messages().busy());
+                release.run();
+                return;
+            }
+            AtomicBoolean permitHeld = new AtomicBoolean(true);
+            Runnable releasePermit =
+                    () -> {
+                        if (permitHeld.compareAndSet(true, false)) limits.releaseGlobal();
+                    };
+            try {
+                dispatch(request, chat, release, releasePermit);
+            } catch (RuntimeException e) {
+                releasePermit.run();
+                throw e;
+            }
+        } catch (RuntimeException e) {
+            release.run();
+            plugin.getLogger().warning("Could not handle request: " + e);
+            systemMessage(request, plugin.pluginConfig().messages().error());
+        }
+    }
+
+    private void dispatch(
+            ClaudeRequest request, List<String> chat, Runnable release, Runnable releasePermit) {
         MoodService.Decision decision =
                 mood.decide(request.playerId(), request.playerName(), request.text());
         if (decision.mode() == Mode.REFUSE || decision.mode() == Mode.REDIRECT) {
+            releasePermit.run();
             String line =
                     decision.mode() == Mode.REFUSE
                             ? plugin.refusals().next(FALLBACK_REFUSAL)
@@ -107,11 +196,9 @@ public final class ChatService {
                                     .next(FALLBACK_REDIRECT)
                                     .replace("{alias}", decision.alias());
             // Local outcome, no API call. The pair goes into the history (spec 6.1).
-            Bukkit.getScheduler().runTask(plugin, () -> reply(request, line, true));
+            Bukkit.getScheduler().runTask(plugin, () -> reply(request, line, true, release));
             return;
         }
-        // Snapshot now, before later chat lines arrive while the history loads.
-        List<String> chat = request.channel() == Channel.PUBLIC ? context.snapshot() : List.of();
         String userTurn =
                 PromptBuilder.buildUserTurn(
                         new PromptBuilder.Turn(
@@ -133,20 +220,74 @@ public final class ChatService {
                                                 history,
                                                 userTurn)))
                 .whenComplete(
-                        (result, error) ->
+                        (result, error) -> {
+                            releasePermit.run();
+                            if (result instanceof ApiResult.Success ok) usage.record(ok.usage());
+                            try {
                                 Bukkit.getScheduler()
-                                        .runTask(plugin, () -> complete(request, decision, result, error)));
+                                        .runTask(
+                                                plugin,
+                                                () -> complete(request, decision, result, error, release));
+                            } catch (RuntimeException e) {
+                                // Plugin disabled meanwhile: nothing left to send.
+                                release.run();
+                            }
+                        });
     }
 
     /** Main thread only. */
+    private boolean hasPermission(UUID id, String permission) {
+        Player p = Bukkit.getPlayer(id);
+        return p != null && p.hasPermission(permission);
+    }
+
+    /** Tells online admins once per budget day that the budget is used up. */
+    private void notifyAdminsOnce() {
+        if (!usage.claimAdminNotice()) return;
+        String text =
+                String.format(
+                        java.util.Locale.ROOT,
+                        BUDGET_ADMIN_NOTICE,
+                        usage.spentToday(),
+                        plugin.pluginConfig().limits().dailyBudgetUsd());
+        plugin.getLogger().warning("Daily budget reached. Requests are blocked until midnight.");
+        Bukkit.getScheduler()
+                .runTask(
+                        plugin,
+                        () -> {
+                            for (Player p : Bukkit.getOnlinePlayers()) {
+                                if (p.hasPermission("claudechat.admin")) {
+                                    p.sendMessage(Component.text(text, NamedTextColor.GRAY));
+                                }
+                            }
+                        });
+    }
+
+    /** Main thread only. Always ends with {@code release} (directly or after the last line). */
     private void complete(
             ClaudeRequest request,
             MoodService.Decision decision,
             ApiResult result,
-            Throwable error) {
+            Throwable error,
+            Runnable release) {
+        try {
+            completeInner(request, decision, result, error, release);
+        } catch (RuntimeException e) {
+            release.run();
+            throw e;
+        }
+    }
+
+    private void completeInner(
+            ClaudeRequest request,
+            MoodService.Decision decision,
+            ApiResult result,
+            Throwable error,
+            Runnable release) {
         if (error != null || result == null) {
             plugin.getLogger().warning("API request failed unexpectedly: " + error);
             systemMessage(request, plugin.pluginConfig().messages().error());
+            release.run();
             return;
         }
         switch (result) {
@@ -167,7 +308,8 @@ public final class ChatService {
                 reply(
                         request,
                         refuse ? plugin.refusals().next(FALLBACK_REFUSAL) : text,
-                        !ok.localRefusal());
+                        !ok.localRefusal(),
+                        release);
             }
             case ApiResult.Failure f -> {
                 plugin.getLogger()
@@ -179,6 +321,7 @@ public final class ChatService {
                                         + ")"
                                         + (f.requestId() == null ? "" : ", request " + f.requestId()));
                 systemMessage(request, playerMessage(f.kind()));
+                release.run();
             }
         }
     }
@@ -195,12 +338,33 @@ public final class ChatService {
 
     /** Operational notice, grey, only to the requesting player (spec 2.4). */
     private void systemMessage(ClaudeRequest request, String text) {
-        Player player = Bukkit.getPlayer(request.playerId());
-        if (player != null) player.sendMessage(Component.text(text, NamedTextColor.GRAY));
+        Runnable send =
+                () -> {
+                    Player player = Bukkit.getPlayer(request.playerId());
+                    if (player != null) player.sendMessage(Component.text(text, NamedTextColor.GRAY));
+                };
+        if (Bukkit.isPrimaryThread()) {
+            send.run();
+        } else {
+            try {
+                Bukkit.getScheduler().runTask(plugin, send);
+            } catch (RuntimeException e) {
+                // Plugin disabled meanwhile.
+            }
+        }
     }
 
     /** Main thread only. Runs a raw model reply through splitter and humanizer and queues it. */
-    private void reply(ClaudeRequest request, String raw, boolean remember) {
+    private void reply(ClaudeRequest request, String raw, boolean remember, Runnable onDone) {
+        try {
+            replyInner(request, raw, remember, onDone);
+        } catch (RuntimeException e) {
+            if (onDone != null) onDone.run();
+            throw e;
+        }
+    }
+
+    private void replyInner(ClaudeRequest request, String raw, boolean remember, Runnable onDone) {
         Output out = output();
         List<String> lines = out.splitter().split(raw);
         // Spec 6.1: the stored assistant part is the lines before the humanizer.
@@ -209,11 +373,14 @@ public final class ChatService {
                     request.playerId(), request.playerName(), request.text(), String.join("\n", lines));
         }
         Player player = Bukkit.getPlayer(request.playerId());
-        if (player == null) return;
+        if (player == null) {
+            if (onDone != null) onDone.run();
+            return;
+        }
         if (request.channel() == Channel.PRIVATE) echoWhisper(player, request.text(), out);
         lines = lines.stream().map(out.humanizer()::humanize).toList();
         dispatcher.submit(
-                new ReplyDispatcher.Reply(request.channel(), request.playerId(), lines, null));
+                new ReplyDispatcher.Reply(request.channel(), request.playerId(), lines, onDone));
     }
 
     private void echoWhisper(Player player, String text, Output out) {
