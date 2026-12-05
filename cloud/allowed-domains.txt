@@ -1,0 +1,7 @@
+repo.papermc.io
+api.papermc.io
+fill.papermc.io
+fill-data.papermc.io
+piston-meta.mojang.com
+piston-data.mojang.com
+libraries.minecraft.net
