@@ -1,0 +1,130 @@
+package brokoli5191.claudechat.output;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import brokoli5191.claudechat.config.PluginConfig;
+import java.util.List;
+import java.util.Random;
+import org.junit.jupiter.api.Test;
+
+class HumanizerTest {
+
+    private static Humanizer make(double lower, double period, double typo, long seed, List<String> online) {
+        return new Humanizer(
+                new PluginConfig.Humanize(true, lower, period, typo), new Random(seed), () -> online);
+    }
+
+    @Test
+    void lowercasesAndStripsFinalPeriod() {
+        Humanizer h = make(1.0, 1.0, 0.0, 1, List.of());
+        assertEquals("hallo welt", h.humanize("Hallo Welt."));
+        assertEquals("wirklich?", h.humanize("Wirklich?"));
+        assertEquals("na!", h.humanize("Na!"));
+        assertEquals("warte...", h.humanize("Warte..."));
+    }
+
+    @Test
+    void shoutingStaysUppercase() {
+        Humanizer h = make(1.0, 1.0, 0.0, 1, List.of());
+        assertEquals("NEIN DANKE", h.humanize("NEIN DANKE"));
+        assertEquals("ok", h.humanize("OK"));
+    }
+
+    @Test
+    void disabledChangesNothing() {
+        Humanizer h =
+                new Humanizer(
+                        new PluginConfig.Humanize(false, 1.0, 1.0, 1.0), new Random(1), List::of);
+        assertEquals("Hallo Welt.", h.humanize("Hallo Welt."));
+    }
+
+    @Test
+    void zeroChancesChangeNothing() {
+        Humanizer h = make(0.0, 0.0, 0.0, 1, List.of());
+        assertEquals("Hallo Welt.", h.humanize("Hallo Welt."));
+    }
+
+    @Test
+    void typoHitsAnEligibleWordAndKeepsFirstLetter() {
+        String line = "wirklich komisch gerade";
+        boolean changed = false;
+        for (long seed = 0; seed < 200; seed++) {
+            String r = make(0.0, 0.0, 1.0, seed, List.of()).humanize(line);
+            if (!r.equals(line)) changed = true;
+            String[] in = line.split(" ");
+            String[] out = r.split(" ");
+            assertEquals(in.length, out.length);
+            int diffWords = 0;
+            for (int i = 0; i < in.length; i++) {
+                assertEquals(in[i].charAt(0), out[i].charAt(0), r);
+                if (!in[i].equals(out[i])) diffWords++;
+            }
+            assertTrue(diffWords <= 1, r);
+        }
+        assertTrue(changed);
+    }
+
+    @Test
+    void neverTouchesDigitsShortWordsTagsOrOnlinePlayers() {
+        // every word is either too short, has a digit, has a tag char, or is a player name
+        String line = "bei x 120 y64 z-30 <bold>hallo</bold> a:b _Sanax ok ja";
+        List<String> online = List.of("_Sanax");
+        for (long seed = 0; seed < 2000; seed++) {
+            String r = make(0.0, 0.0, 1.0, seed, online).humanize(line);
+            assertEquals(line, r);
+        }
+    }
+
+    @Test
+    void playerNameWithPunctuationIsProtected() {
+        String line = "ja Brokoli5191, Steve!";
+        for (long seed = 0; seed < 500; seed++) {
+            String r = make(0.0, 0.0, 1.0, seed, List.of("Steve", "Brokoli5191")).humanize(line);
+            assertEquals(line, r);
+        }
+    }
+
+    @Test
+    void numbersStayIntactInMixedLine() {
+        String line = "gehe auf hoehe 15 bei 120 und 1,5 mal";
+        for (long seed = 0; seed < 500; seed++) {
+            String r = make(0.0, 0.0, 1.0, seed, List.of()).humanize(line);
+            assertTrue(r.contains(" 15 "), r);
+            assertTrue(r.contains(" 120 "), r);
+            assertTrue(r.contains("1,5"), r);
+        }
+    }
+
+    @Test
+    void typoVariantDistributionRoughlyMatches() {
+        String line = "wirklich komisch gerade";
+        int neighborOrSwapOrOmitOrDouble = 0;
+        int longer = 0;
+        int shorter = 0;
+        int same = 0;
+        int n = 4000;
+        for (int seed = 0; seed < n; seed++) {
+            String r = make(0.0, 0.0, 1.0, seed, List.of()).humanize(line);
+            if (r.equals(line)) continue;
+            neighborOrSwapOrOmitOrDouble++;
+            if (r.length() > line.length()) longer++;
+            else if (r.length() < line.length()) shorter++;
+            else same++;
+        }
+        assertTrue(neighborOrSwapOrOmitOrDouble > n * 0.95);
+        // double = 10 %, omit = 20 %, neighbor + swap = 70 %
+        assertEquals(0.10, longer / (double) n, 0.03);
+        assertEquals(0.20, shorter / (double) n, 0.03);
+        assertEquals(0.70, same / (double) n, 0.04);
+    }
+
+    @Test
+    void sameSeedIsReproducible() {
+        String a = make(0.95, 1.0, 0.5, 42, List.of()).humanize("Das ist wirklich komisch.");
+        String b = make(0.95, 1.0, 0.5, 42, List.of()).humanize("Das ist wirklich komisch.");
+        assertEquals(a, b);
+        assertNotEquals("", a);
+    }
+}

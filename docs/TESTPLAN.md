@@ -9,7 +9,7 @@ Checks that need a real Minecraft client or a live server. Tick them manually. E
 - [ ] `plugins/ClaudeChat/` contains `config.yml`, `persona.md`, `knowledge.md`, `refusals.txt`, `redirects.txt` after the first start and they are not overwritten on restart.
 
 ## Phase 2: Trigger
-- [ ] Writing "hey claude" in public chat shows the player's message normally (not cancelled), followed by the dummy reply `[AI] Claude: na`.
+- [ ] Writing "hey claude" in public chat shows the player's message normally (not cancelled), followed by the dummy reply (since phase 3 three lines, see below).
 - [ ] "Claudia", "claudes" and "claudechat" in chat trigger nothing.
 - [ ] `/msg Claude hallo` (also `/tell`, `/w`, `/minecraft:msg`) shows the vanilla whisper echo to the sender and the dummy whisper from Claude, in the vanilla gray italic format. Nobody else sees it.
 - [ ] `/msg claude` without text shows the German usage hint and sends nothing.
@@ -17,6 +17,14 @@ Checks that need a real Minecraft client or a live server. Tick them manually. E
 - [ ] `/r hallo` after more than 5 minutes, or after `/msg <other player> ...`, stays "unknown command" and is not answered by Claude.
 - [ ] `/msg <other player> hi` still works as vanilla and is not intercepted.
 ## Phase 3: Ausgabe
+- [ ] "hey claude" in public chat: the dummy reply arrives as three separate messages (`na`, `warte kurz`, `okay`; mostly lowercase, an occasional typo), the first immediately, the others delayed by roughly 0.7 s each.
+- [ ] The public lines look like LPC: grey `[`, red `AI`, grey `]`, white name, grey `:`, white text.
+- [ ] Claude's public lines appear exactly once per line (no duplicate with FreedomChat or LPC).
+- [ ] Two players write "claude" at nearly the same time: the two replies are not interleaved, the second starts after the first has finished.
+- [ ] `/msg Claude hi`: the vanilla whisper echo comes immediately, the three reply lines follow delayed in vanilla gray italic whisper format.
+- [ ] Logging out during a delayed whisper reply: no error in the log, the remaining lines are dropped.
+- [ ] A custom `chat-format.public` with `&#ff8800` and `&l`/`&r` is shown correctly after `plugins/ClaudeChat/config.yml` edit and restart. An invalid format logs one warning and falls back to the default.
+- [ ] A non-empty `chat-format.whisper-incoming` / `whisper-outgoing` replaces the vanilla whisper look.
 ## Phase 4: API
 ## Phase 5: Gedächtnis
 ## Phase 6: Laune und Ereignisse
