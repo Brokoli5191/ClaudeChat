@@ -6,7 +6,10 @@ import brokoli5191.claudechat.listener.ChatTriggerListener;
 import brokoli5191.claudechat.listener.MsgInterceptListener;
 import brokoli5191.claudechat.mood.LinePool;
 import brokoli5191.claudechat.service.PromptBuilder;
+import brokoli5191.claudechat.service.ChannelContext;
 import brokoli5191.claudechat.service.ChatService;
+import brokoli5191.claudechat.service.MemoryService;
+import brokoli5191.claudechat.storage.SQLiteStorage;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
@@ -26,6 +29,8 @@ public final class ClaudeChatPlugin extends JavaPlugin {
 
     private volatile PluginConfig pluginConfig;
     private volatile ApiKeyLoader.Result apiKey;
+    private MemoryService memory;
+    private ChannelContext channelContext;
     private volatile String systemPrompt = "";
     private volatile LinePool refusals = new LinePool(List.of(), new Random());
 
@@ -37,10 +42,30 @@ public final class ClaudeChatPlugin extends JavaPlugin {
             }
         }
         reloadAll();
-        ChatService chat = new ChatService(this);
-        getServer().getPluginManager().registerEvents(new ChatTriggerListener(this, chat), this);
+        try {
+            memory =
+                    new MemoryService(
+                            new SQLiteStorage(getDataFolder().toPath().resolve("history.db")),
+                            () -> pluginConfig.memory(),
+                            getLogger()::warning);
+        } catch (Exception e) {
+            getLogger().severe("Could not open history.db: " + e + ". Disabling ClaudeChat.");
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+        channelContext =
+                new ChannelContext(() -> pluginConfig.publicContext(), java.time.Clock.systemUTC());
+        ChatService chat = new ChatService(this, memory, channelContext);
+        getServer()
+                .getPluginManager()
+                .registerEvents(new ChatTriggerListener(this, chat, channelContext), this);
         getServer().getPluginManager().registerEvents(new MsgInterceptListener(this, chat), this);
         getLogger().info("ClaudeChat " + getPluginMeta().getVersion() + " enabled.");
+    }
+
+    @Override
+    public void onDisable() {
+        if (memory != null) memory.close();
     }
 
     /** Re-reads config.yml and the API key. Later phases add the other files. */

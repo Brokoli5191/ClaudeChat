@@ -1,0 +1,143 @@
+package brokoli5191.claudechat.storage;
+
+import brokoli5191.claudechat.model.ChatTurn;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Private chat history in one SQLite file (spec 6.1). Keyed by UUID only, the name is just the
+ * last seen display name. Not thread-safe: callers serialize access on a single thread.
+ */
+public final class SQLiteStorage implements AutoCloseable {
+
+    private final Connection connection;
+
+    public SQLiteStorage(Path file) throws SQLException, IOException {
+        Path parent = file.toAbsolutePath().getParent();
+        if (parent != null) Files.createDirectories(parent);
+        this.connection = DriverManager.getConnection("jdbc:sqlite:" + file.toAbsolutePath());
+        try (Statement st = connection.createStatement()) {
+            st.execute("PRAGMA busy_timeout = 3000");
+            st.execute(
+                    "CREATE TABLE IF NOT EXISTS players ("
+                            + "uuid TEXT PRIMARY KEY, name TEXT NOT NULL, last_seen INTEGER NOT NULL)");
+            st.execute(
+                    "CREATE TABLE IF NOT EXISTS turns ("
+                            + "id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT NOT NULL,"
+                            + " user_text TEXT NOT NULL, assistant_text TEXT NOT NULL,"
+                            + " created_at INTEGER NOT NULL)");
+            st.execute("CREATE INDEX IF NOT EXISTS turns_by_player ON turns (uuid, id)");
+        }
+    }
+
+    /** The newest {@code limit} pairs of a player, oldest first. */
+    public List<ChatTurn> load(UUID player, int limit) throws SQLException {
+        List<ChatTurn> turns = new ArrayList<>();
+        try (PreparedStatement ps =
+                connection.prepareStatement(
+                        "SELECT user_text, assistant_text FROM turns WHERE uuid = ?"
+                                + " ORDER BY id DESC LIMIT ?")) {
+            ps.setString(1, player.toString());
+            ps.setInt(2, limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) turns.add(new ChatTurn(rs.getString(1), rs.getString(2)));
+            }
+        }
+        Collections.reverse(turns);
+        return turns;
+    }
+
+    /**
+     * Writes one pair, updates the display name and trims to {@code keepPairs} (and, when
+     * {@code retentionDays > 0}, drops pairs older than that), all in one transaction.
+     */
+    public void append(
+            UUID player,
+            String name,
+            ChatTurn turn,
+            int keepPairs,
+            int retentionDays,
+            long nowMillis)
+            throws SQLException {
+        String id = player.toString();
+        boolean previous = connection.getAutoCommit();
+        connection.setAutoCommit(false);
+        try {
+            try (PreparedStatement ps =
+                    connection.prepareStatement(
+                            "INSERT INTO players (uuid, name, last_seen) VALUES (?, ?, ?)"
+                                    + " ON CONFLICT(uuid) DO UPDATE SET name = excluded.name,"
+                                    + " last_seen = excluded.last_seen")) {
+                ps.setString(1, id);
+                ps.setString(2, name);
+                ps.setLong(3, nowMillis);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps =
+                    connection.prepareStatement(
+                            "INSERT INTO turns (uuid, user_text, assistant_text, created_at)"
+                                    + " VALUES (?, ?, ?, ?)")) {
+                ps.setString(1, id);
+                ps.setString(2, turn.user());
+                ps.setString(3, turn.assistant());
+                ps.setLong(4, nowMillis);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps =
+                    connection.prepareStatement(
+                            "DELETE FROM turns WHERE uuid = ? AND id NOT IN ("
+                                    + "SELECT id FROM turns WHERE uuid = ? ORDER BY id DESC LIMIT ?)")) {
+                ps.setString(1, id);
+                ps.setString(2, id);
+                ps.setInt(3, Math.max(keepPairs, 0));
+                ps.executeUpdate();
+            }
+            if (retentionDays > 0) {
+                try (PreparedStatement ps =
+                        connection.prepareStatement(
+                                "DELETE FROM turns WHERE uuid = ? AND created_at < ?")) {
+                    ps.setString(1, id);
+                    ps.setLong(2, nowMillis - retentionDays * 86_400_000L);
+                    ps.executeUpdate();
+                }
+            }
+            connection.commit();
+        } catch (SQLException | RuntimeException e) {
+            try {
+                connection.rollback();
+            } catch (SQLException suppressed) {
+                e.addSuppressed(suppressed);
+            }
+            throw e;
+        } finally {
+            connection.setAutoCommit(previous);
+        }
+    }
+
+    /** Last seen display name, or null when the player is unknown. */
+    public String lastName(UUID player) throws SQLException {
+        try (PreparedStatement ps =
+                connection.prepareStatement("SELECT name FROM players WHERE uuid = ?")) {
+            ps.setString(1, player.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+    @Override
+    public void close() throws SQLException {
+        connection.close();
+    }
+}

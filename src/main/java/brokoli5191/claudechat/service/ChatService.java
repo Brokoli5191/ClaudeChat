@@ -25,8 +25,8 @@ import org.bukkit.entity.Player;
 
 /**
  * Entry point for every addressed message: asks the API and sends the reply through the output
- * pipeline. Mood, memory and limits (phases 5 to 7) are not wired in yet, so every request is an
- * ANSWER without history.
+ * pipeline. Memory is wired in (phase 5). Mood and limits (phases 6 and 7) are not yet, so every
+ * request is still an ANSWER.
  */
 public final class ChatService {
 
@@ -49,10 +49,14 @@ public final class ChatService {
     private final ReplyFormatter formatter = new ReplyFormatter();
     private final ReplyDispatcher dispatcher;
     private final AnthropicClient client;
+    private final MemoryService memory;
+    private final ChannelContext context;
     private Output output;
 
-    public ChatService(ClaudeChatPlugin plugin) {
+    public ChatService(ClaudeChatPlugin plugin, MemoryService memory, ChannelContext context) {
         this.plugin = plugin;
+        this.memory = memory;
+        this.context = context;
         this.dispatcher =
                 new ReplyDispatcher(
                         (task, ticks) -> Bukkit.getScheduler().runTaskLater(plugin, task, ticks),
@@ -80,20 +84,28 @@ public final class ChatService {
 
     /** Safe to call from any thread. */
     public void handle(ClaudeRequest request) {
+        // Snapshot now, before later chat lines arrive while the history loads.
+        List<String> chat = request.channel() == Channel.PUBLIC ? context.snapshot() : List.of();
         String userTurn =
                 PromptBuilder.buildUserTurn(
                         new PromptBuilder.Turn(
                                 Mode.ANSWER,
                                 0,
                                 List.of(),
-                                List.of(),
+                                chat,
                                 null,
                                 request.playerName(),
                                 request.channel(),
                                 request.text()));
-        client.send(
-                        new AnthropicClient.Request(
-                                request.playerId(), plugin.systemPrompt(), List.of(), userTurn))
+        memory.history(request.playerId())
+                .thenCompose(
+                        history ->
+                                client.send(
+                                        new AnthropicClient.Request(
+                                                request.playerId(),
+                                                plugin.systemPrompt(),
+                                                history,
+                                                userTurn)))
                 .whenComplete(
                         (result, error) ->
                                 Bukkit.getScheduler()
@@ -116,7 +128,7 @@ public final class ChatService {
                             .fine("Role break in reply, request " + ok.requestId() + ". Replaced.");
                     refuse = true;
                 }
-                reply(request, refuse ? plugin.refusals().next(FALLBACK_REFUSAL) : text);
+                reply(request, refuse ? plugin.refusals().next(FALLBACK_REFUSAL) : text, true);
             }
             case ApiResult.Failure f -> {
                 plugin.getLogger()
@@ -149,12 +161,17 @@ public final class ChatService {
     }
 
     /** Main thread only. Runs a raw model reply through splitter and humanizer and queues it. */
-    private void reply(ClaudeRequest request, String raw) {
+    private void reply(ClaudeRequest request, String raw, boolean remember) {
+        Output out = output();
+        List<String> lines = out.splitter().split(raw);
+        // Spec 6.1: the stored assistant part is the lines before the humanizer.
+        if (remember) {
+            memory.record(
+                    request.playerId(), request.playerName(), request.text(), String.join("\n", lines));
+        }
         Player player = Bukkit.getPlayer(request.playerId());
         if (player == null) return;
-        Output out = output();
         if (request.channel() == Channel.PRIVATE) echoWhisper(player, request.text(), out);
-        List<String> lines = out.splitter().split(raw);
         lines = lines.stream().map(out.humanizer()::humanize).toList();
         dispatcher.submit(
                 new ReplyDispatcher.Reply(request.channel(), request.playerId(), lines, null));
@@ -176,6 +193,7 @@ public final class ChatService {
         Component bot = Component.text(out.config().botName());
         Component message = formatter.format(line);
         if (reply.channel() == Channel.PUBLIC) {
+            context.add(out.config().botName(), line);
             Bukkit.broadcast(out.publicTemplate().render(bot, message));
             return;
         }

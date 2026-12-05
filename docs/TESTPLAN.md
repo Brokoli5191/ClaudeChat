@@ -33,6 +33,12 @@ Checks that need a real Minecraft client or a live server. Tick them manually. E
 - [ ] `plugins/ClaudeChat/salt` exists after the first start and keeps its content across restarts.
 - [ ] If the API rejects thinking settings or the web search tool, the log shows one warning and later requests still work.
 ## Phase 5: Gedächtnis
+- [ ] `plugins/ClaudeChat/history.db` exists after the first start, no stack trace in the log.
+- [ ] Ask Claude a question, then "claude was hab ich dich grad gefragt": the reply refers to the earlier question (private history works).
+- [ ] After a server restart the same follow-up still works (history persists).
+- [ ] A second player does not get the first player's history (ask "claude was hat der Max gefragt").
+- [ ] Public chat lines written before a "claude" request show up in the answer (e.g. "claude was hab ich grad geschrieben"). In a whisper they are not used.
+- [ ] Stopping the server right after a reply logs no SQLite error.
 ## Phase 6: Laune und Ereignisse
 ## Phase 7: Limits
 ## Phase 8: Commands und Websuche
