@@ -174,6 +174,11 @@ class ChatServiceTest {
     static final class FakeApi implements ApiClient {
         final List<AnthropicClient.Request> requests = new ArrayList<>();
         final Deque<CompletableFuture<ApiResult>> script = new ArrayDeque<>();
+        boolean key = true;
+
+        public boolean hasKey() {
+            return key;
+        }
 
         void willReturn(ApiResult r) {
             script.add(CompletableFuture.completedFuture(r));
@@ -239,6 +244,12 @@ class ChatServiceTest {
                 new InputStreamReader(
                         ChatServiceTest.class.getResourceAsStream("/config.yml"), StandardCharsets.UTF_8)) {
             defaults.load(r);
+        }
+        // A price missing in the user's file is unknown (fail closed), so tests carry the prices.
+        for (String key : defaults.getConfigurationSection("pricing").getKeys(false)) {
+            if (!overrides.contains("pricing." + key)) {
+                overrides.set("pricing." + key, defaults.get("pricing." + key));
+            }
         }
         config = PluginConfig.from(overrides, defaults);
         storage = new SQLiteStorage(dir.resolve("history.db"));
@@ -791,5 +802,216 @@ class ChatServiceTest {
         assertEquals("claude a", history(max).get(0).user());
         assertEquals("claude b", history(anna).get(0).user());
         assertEquals("anna eins\nanna zwei", history(anna).get(0).assistant());
+    }
+
+    // ---- audit fixes ----------------------------------------------------------------------
+
+    private static ApiResult.Failure overloaded() {
+        return new ApiResult.Failure(ApiResult.Kind.OVERLOADED, "HTTP 529", null);
+    }
+
+    @Test
+    void redirectThenFailedFollowUpStillGetsAnAnswerNext() throws Exception {
+        UUID sanax = UUID.randomUUID();
+        host.online.put(sanax, "_Sanax");
+        start();
+        dice.rolls.add(0.2);
+        dice.rolls.add(0.0);
+        ask(max, Channel.PUBLIC, Q);
+        settle();
+        assertTrue(mood.snapshot().get(0).redirected());
+
+        api.willReturn(overloaded());
+        ask(max, Channel.PUBLIC, "claude nochmal");
+        settle();
+        assertTrue(mood.snapshot().get(0).redirected(), "no answer came, the flag stays");
+
+        // No roll is scripted: the next request must be answered without rolling.
+        api.willReturn(reply("na gut"));
+        ask(max, Channel.PUBLIC, "claude bitte");
+        settle();
+        assertTrue(api.requests.get(1).userTurn().startsWith("[mode: ANSWER]"));
+    }
+
+    @Test
+    void failedPleadDoesNotCountAsAnAttempt() throws Exception {
+        start();
+        dice.rolls.add(0.05);
+        ask(max, Channel.PUBLIC, Q);
+        settle();
+        api.willReturn(new ApiResult.Failure(ApiResult.Kind.TIMEOUT, "request timed out", null));
+        ask(max, Channel.PUBLIC, "claude bitte");
+        settle();
+        MoodService.PlayerState state = mood.snapshot().get(0);
+        assertTrue(state.sulking());
+        assertEquals(0, state.sulkAttempts());
+    }
+
+    @Test
+    void failedUnexpectedErrorAlsoRollsTheMoodBack() throws Exception {
+        start();
+        dice.rolls.add(0.05);
+        ask(max, Channel.PUBLIC, Q);
+        settle();
+        api.script.add(CompletableFuture.failedFuture(new IllegalStateException("boom")));
+        ask(max, Channel.PUBLIC, "claude bitte");
+        settle();
+        assertEquals(0, mood.snapshot().get(0).sulkAttempts());
+    }
+
+    @Test
+    void failedForcedYieldKeepsTheSulk() throws Exception {
+        overrides.set("mood.force-yield-after", 2);
+        start();
+        dice.rolls.add(0.05);
+        ask(max, Channel.PUBLIC, Q);
+        settle();
+        api.willReturn(reply("na"));
+        ask(max, Channel.PUBLIC, "claude bitte");
+        settle();
+        api.willReturn(overloaded());
+        ask(max, Channel.PUBLIC, "claude bitte bitte");
+        settle();
+        MoodService.PlayerState state = mood.snapshot().get(0);
+        assertTrue(state.sulking(), "the sulk must not end without an answer");
+        assertEquals(1, state.sulkAttempts());
+        assertEquals(0, state.refuseCooldownMinutesLeft());
+    }
+
+    @Test
+    void noKeyGetsTheOfflineNoticeBeforeTheMoodRoll() throws Exception {
+        start();
+        api.key = false;
+        // Rolls that would be REFUSE and REDIRECT are scripted: none may be consumed.
+        for (int i = 0; i < 10; i++) {
+            dice.rolls.add(i % 2 == 0 ? 0.05 : 0.2);
+        }
+        for (int i = 0; i < 10; i++) {
+            ask(max, i % 2 == 0 ? Channel.PUBLIC : Channel.PRIVATE, Q);
+            settle();
+        }
+        assertEquals(10, dice.rolls.size(), "the mood must not roll without a key");
+        assertEquals(10, greyNotices(max).size());
+        assertTrue(greyNotices(max).stream().allMatch(config.messages().offline()::equals));
+        assertTrue(mood.snapshot().isEmpty());
+        assertTrue(publicLines().isEmpty());
+        assertTrue(history(max).isEmpty());
+        assertTrue(api.requests.isEmpty());
+        assertFalse(limits.inFlight(max));
+        assertEquals(3, limits.availableGlobal());
+        assertEquals(java.util.Collections.nCopies(10, "ANSWER/error_no_key"), logRows());
+    }
+
+    @Test
+    void noKeyDoesNotStartTheCooldown() throws Exception {
+        overrides.set("limits.cooldown-seconds", 30);
+        start();
+        api.key = false;
+        ask(max, Channel.PRIVATE, Q);
+        ask(max, Channel.PRIVATE, Q);
+        settle();
+        assertEquals(List.of(config.messages().offline(), config.messages().offline()), greyNotices(max));
+    }
+
+    @Test
+    void typingLineIsSentOncePerInFlightRequest() throws Exception {
+        start();
+        dice.rolls.add(0.9);
+        CompletableFuture<ApiResult> held = api.willHold();
+        ask(max, Channel.PUBLIC, Q);
+        awaitUntil(() -> !api.requests.isEmpty());
+        for (int i = 0; i < 5; i++) ask(max, Channel.PUBLIC, "claude hallo " + i);
+        host.runMainTasks();
+        long typing =
+                publicLines().stream().filter(config.messages().typing()::contains).count();
+        assertEquals(1, typing);
+        held.complete(reply("fertig"));
+        settle();
+        // A new request gets a new typing line again.
+        dice.rolls.add(0.9);
+        held = api.willHold();
+        ask(max, Channel.PUBLIC, Q);
+        awaitUntil(() -> api.requests.size() == 2);
+        ask(max, Channel.PUBLIC, "claude hallo");
+        host.runMainTasks();
+        held.complete(reply("fertig 2"));
+        settle();
+        assertEquals(
+                2, publicLines().stream().filter(config.messages().typing()::contains).count());
+    }
+
+    @Test
+    void typingLinesNeverPushPaidAnswersOutOfTheQueue() throws Exception {
+        List<UUID> others = new ArrayList<>();
+        for (int i = 1; i <= 5; i++) {
+            UUID p = UUID.randomUUID();
+            host.online.put(p, "P" + i);
+            others.add(p);
+        }
+        overrides.set("limits.max-concurrent", 10);
+        start();
+        for (int i = 0; i < 7; i++) dice.rolls.add(0.9);
+        // Anna's answer is playing, so everything else waits in the public queue.
+        api.willReturn(reply("anna eins\nanna zwei"));
+        ask(anna, Channel.PUBLIC, "claude a");
+        awaitUntil(() -> !host.broadcasts.isEmpty());
+        for (int i = 0; i < 5; i++) {
+            api.willReturn(reply("antwort " + (i + 1)));
+            ask(others.get(i), Channel.PUBLIC, "claude frage " + i);
+        }
+        CompletableFuture<ApiResult> held = api.willHold();
+        ask(max, Channel.PUBLIC, "claude frage max");
+        awaitUntil(() -> api.requests.size() == 7);
+        awaitUntil(() -> others.stream().allMatch(p -> !history(p).isEmpty()));
+        for (int i = 0; i < 5; i++) ask(max, Channel.PUBLIC, "claude");
+        host.runMainTasks();
+        // Let the queue drain by one answer, so that Max's own answer fits in afterwards.
+        while (!publicLines().contains("antwort 1")) {
+            Runnable timed = host.pollTimed();
+            assertNotNull(timed);
+            timed.run();
+        }
+        held.complete(reply("antwort max"));
+        settle();
+        List<String> lines = publicLines();
+        for (int i = 1; i <= 5; i++) assertTrue(lines.contains("antwort " + i), "lost: " + lines);
+        assertTrue(lines.contains("antwort max"), "lost: " + lines);
+    }
+
+    @Test
+    void roleBreakIsFoundAcrossLinesAndMarkup() throws Exception {
+        start();
+        String[] samples = {
+            "tut mir leid\naber des sag i dir ned",
+            "lass uns lieber\nnett bleiben",
+            "ich kann dir dabei **nicht** helfen",
+            "ich kann dir dabei <bold>nicht</bold> helfen",
+            "ich kann dir dabei\n  nicht\thelfen",
+        };
+        for (String sample : samples) {
+            dice.rolls.add(0.9);
+            api.willReturn(reply(sample));
+            ask(max, Channel.PUBLIC, Q);
+            settle();
+        }
+        assertEquals(List.of("na", "na", "na", "na", "na"), publicLines());
+        assertEquals(
+                List.of(
+                        "ANSWER/role_break",
+                        "ANSWER/role_break",
+                        "ANSWER/role_break",
+                        "ANSWER/role_break",
+                        "ANSWER/role_break"),
+                logRows());
+    }
+
+    @Test
+    void harmlessMultiLineReplyIsNotARoleBreak() throws Exception {
+        start();
+        dice.rolls.add(0.9);
+        api.willReturn(reply("ich kann dir da schon helfen\nauf <b>höhe</b> 15 im **nether**"));
+        ask(max, Channel.PUBLIC, Q);
+        settle();
+        assertEquals(List.of("ANSWER/ok"), logRows());
     }
 }

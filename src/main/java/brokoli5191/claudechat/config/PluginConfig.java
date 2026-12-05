@@ -151,8 +151,9 @@ public record PluginConfig(
         }
 
         Double price(String path) {
-            Object o = cfg.contains(path) ? cfg.get(path) : def.get(path);
-            return o instanceof Number n ? n.doubleValue() : null;
+            // No fallback to the bundled default: a price that is missing or null in the user's
+            // file is unknown and the plugin fails closed (spec 11).
+            return cfg.get(path) instanceof Number n ? n.doubleValue() : null;
         }
 
         List<RedirectTarget> targets() {

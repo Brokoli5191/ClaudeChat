@@ -58,10 +58,28 @@ class PluginConfigTest {
         var user = bundled();
         user.set("pricing.output-per-mtok", null);
         var c = PluginConfig.from(user, bundled());
-        // null in the user file falls back to the default; an explicit non-number is unknown
+        // Spec 11: a null price in the user file is unknown, it does not fall back to the bundled one.
+        assertNull(c.pricing().outputPerMtok());
+        assertFalse(c.pricing().complete());
         user.set("pricing.output-per-mtok", "n/a");
         c = PluginConfig.from(user, bundled());
         assertNull(c.pricing().outputPerMtok());
         assertFalse(c.pricing().complete());
+    }
+
+    @Test
+    void missingPriceKeyFailsClosed() throws Exception {
+        var user = bundled();
+        user.set("pricing.web-search-per-1000", null);
+        user.set("pricing", null);
+        var c = PluginConfig.from(user, bundled());
+        assertNull(c.pricing().inputPerMtok());
+        assertNull(c.pricing().webSearchPer1000());
+        assertFalse(c.pricing().complete());
+    }
+
+    @Test
+    void bundledFileAsUserFileIsComplete() throws Exception {
+        assertTrue(PluginConfig.from(bundled(), bundled()).pricing().complete());
     }
 }

@@ -30,9 +30,16 @@ public final class ReplyDispatcher {
 
     /**
      * One reply to play. {@code onDone} runs after the last line, or when the reply is dropped or
-     * aborted, so the caller can release its in-flight state. May be null.
+     * aborted, so the caller can release its in-flight state. May be null. A {@code droppable}
+     * reply (a "still typing" line) is never worth a real answer: it is dropped first when the
+     * public queue overflows.
      */
-    public record Reply(Channel channel, UUID playerId, List<String> lines, Runnable onDone) {}
+    public record Reply(
+            Channel channel, UUID playerId, List<String> lines, Runnable onDone, boolean droppable) {
+        public Reply(Channel channel, UUID playerId, List<String> lines, Runnable onDone) {
+            this(channel, playerId, lines, onDone, false);
+        }
+    }
 
     private final Scheduler scheduler;
     private final Predicate<UUID> isOnline;
@@ -63,11 +70,23 @@ public final class ReplyDispatcher {
         }
         if (publicActive) {
             queue.addLast(reply);
-            while (queue.size() > MAX_PUBLIC_QUEUE) done(queue.pollFirst());
+            while (queue.size() > MAX_PUBLIC_QUEUE) done(dropOne());
             return;
         }
         publicActive = true;
         play(reply, 0);
+    }
+
+    /** Removes the oldest droppable reply, or the oldest one if there is none. */
+    private Reply dropOne() {
+        for (java.util.Iterator<Reply> it = queue.iterator(); it.hasNext(); ) {
+            Reply r = it.next();
+            if (r.droppable()) {
+                it.remove();
+                return r;
+            }
+        }
+        return queue.pollFirst();
     }
 
     /** Drops everything that is waiting. Lines already scheduled are cancelled by the server. */

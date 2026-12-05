@@ -6,4 +6,9 @@ import java.util.concurrent.CompletableFuture;
 @FunctionalInterface
 public interface ApiClient {
     CompletableFuture<ApiResult> send(AnthropicClient.Request request);
+
+    /** Whether an API key is configured. Without one a request is not worth a mood roll. */
+    default boolean hasKey() {
+        return true;
+    }
 }

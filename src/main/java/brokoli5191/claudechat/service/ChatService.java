@@ -70,6 +70,8 @@ public final class ChatService {
     private final UsageService usage;
     private final DiagnosticsService diagnostics;
     private Output output;
+    /** Players that already got a "still typing" line for their current in-flight request. */
+    private final java.util.Set<UUID> typingShown = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** Where the service gets its reloadable data from. Every supplier is read per request. */
     public record Sources(
@@ -156,18 +158,23 @@ public final class ChatService {
             return;
         }
         if (!limits.beginRequest(id)) {
-            // Still typing the previous answer: answer in role, no API call (spec 2.4).
+            // Still typing the previous answer: answer in role, no API call (spec 2.4). One line
+            // per in-flight request, and it never displaces a real answer in the public queue.
             List<String> typing = config.get().messages().typing();
-            if (!typing.isEmpty()) {
+            if (!typing.isEmpty() && typingShown.add(id)) {
                 String line = typing.get(random.nextInt(typing.size()));
-                host.runMain(() -> reply(request, line, false, null));
+                host.runMain(() -> reply(request, line, false, null, true));
             }
             return;
         }
+        typingShown.remove(id);
         AtomicBoolean released = new AtomicBoolean();
         Runnable release =
                 () -> {
-                    if (released.compareAndSet(false, true)) limits.endRequest(id);
+                    if (released.compareAndSet(false, true)) {
+                        typingShown.remove(id);
+                        limits.endRequest(id);
+                    }
                 };
         try {
             if (usage.blocked()) {
@@ -187,6 +194,14 @@ public final class ChatService {
     /** Rolls the mood and, for API modes, takes a global slot. Starts the cooldown once accepted. */
     private void admit(ClaudeRequest request, List<String> chat, boolean bypass, Runnable release) {
         UUID id = request.playerId();
+        if (!client.hasKey()) {
+            // Spec 7 / 2.4: without a key nothing is rolled, no cooldown, no pair in the history.
+            diagnostics.error("no API key configured");
+            logRequest(request, Mode.ANSWER, "error_no_key", UsageRecord.EMPTY, 0.0);
+            systemMessage(request, config.get().messages().offline());
+            release.run();
+            return;
+        }
         MoodService.Checkpoint saved = mood.checkpoint(id);
         MoodService.Decision decision = mood.decide(id, request.playerName(), request.text());
         boolean local = decision.mode() == Mode.REFUSE || decision.mode() == Mode.REDIRECT;
@@ -221,8 +236,9 @@ public final class ChatService {
                     if (permitHeld.compareAndSet(true, false)) limits.releaseGlobal();
                 };
         try {
-            callApi(request, chat, decision, release, releasePermit);
+            callApi(request, chat, decision, saved, release, releasePermit);
         } catch (RuntimeException e) {
+            mood.restore(id, saved);
             releasePermit.run();
             throw e;
         }
@@ -232,6 +248,7 @@ public final class ChatService {
             ClaudeRequest request,
             List<String> chat,
             MoodService.Decision decision,
+            MoodService.Checkpoint saved,
             Runnable release,
             Runnable releasePermit) {
         String userTurn =
@@ -250,9 +267,13 @@ public final class ChatService {
                 .thenCompose(
                         history -> {
                             started[0] = System.nanoTime();
+                            String system = systemPrompt.get();
                             return client.send(
                                     new AnthropicClient.Request(
-                                            request.playerId(), systemPrompt.get(), history, userTurn));
+                                            request.playerId(),
+                                            system,
+                                            PromptBuilder.fitHistory(system, history, userTurn),
+                                            userTurn));
                         })
                 .whenComplete(
                         (result, error) -> {
@@ -265,7 +286,7 @@ public final class ChatService {
                             double booked = cost;
                             try {
                                 host.runMain(
-                                        () -> complete(request, decision, result, error, booked, release));
+                                        () -> complete(request, decision, saved, result, error, booked, release));
                             } catch (RuntimeException e) {
                                 // Plugin disabled meanwhile: nothing left to send.
                                 release.run();
@@ -314,12 +335,13 @@ public final class ChatService {
     private void complete(
             ClaudeRequest request,
             MoodService.Decision decision,
+            MoodService.Checkpoint saved,
             ApiResult result,
             Throwable error,
             double cost,
             Runnable release) {
         try {
-            completeInner(request, decision, result, error, cost, release);
+            completeInner(request, decision, saved, result, error, cost, release);
         } catch (RuntimeException e) {
             release.run();
             throw e;
@@ -329,6 +351,7 @@ public final class ChatService {
     private void completeInner(
             ClaudeRequest request,
             MoodService.Decision decision,
+            MoodService.Checkpoint saved,
             ApiResult result,
             Throwable error,
             double cost,
@@ -336,6 +359,8 @@ public final class ChatService {
         if (error != null || result == null) {
             diagnostics.error("unexpected failure: " + error);
             log.warning("API request failed unexpectedly: " + error);
+            // No answer from the model: the mood state goes back to before the roll.
+            mood.restore(request.playerId(), saved);
             logRequest(request, decision.mode(), "error_unexpected", UsageRecord.EMPTY, 0.0);
             systemMessage(request, config.get().messages().error());
             release.run();
@@ -366,6 +391,7 @@ public final class ChatService {
                         release);
             }
             case ApiResult.Failure f -> {
+                mood.restore(request.playerId(), saved);
                 diagnostics.error(f.kind() + " (" + f.detail() + ")");
                 log.warning(
                         "API call failed: "
@@ -413,15 +439,29 @@ public final class ChatService {
 
     /** Main thread only. Runs a raw model reply through splitter and humanizer and queues it. */
     private void reply(ClaudeRequest request, String raw, boolean remember, Runnable onDone) {
+        reply(request, raw, remember, onDone, false);
+    }
+
+    private void reply(
+            ClaudeRequest request,
+            String raw,
+            boolean remember,
+            Runnable onDone,
+            boolean droppable) {
         try {
-            replyInner(request, raw, remember, onDone);
+            replyInner(request, raw, remember, onDone, droppable);
         } catch (RuntimeException e) {
             if (onDone != null) onDone.run();
             throw e;
         }
     }
 
-    private void replyInner(ClaudeRequest request, String raw, boolean remember, Runnable onDone) {
+    private void replyInner(
+            ClaudeRequest request,
+            String raw,
+            boolean remember,
+            Runnable onDone,
+            boolean droppable) {
         Output out = output();
         List<String> lines = out.splitter().split(raw);
         // Spec 6.1: the stored assistant part is the lines before the humanizer.
@@ -436,7 +476,8 @@ public final class ChatService {
         if (request.channel() == Channel.PRIVATE) echoWhisper(request, out);
         lines = lines.stream().map(out.humanizer()::humanize).toList();
         dispatcher.submit(
-                new ReplyDispatcher.Reply(request.channel(), request.playerId(), lines, onDone));
+                new ReplyDispatcher.Reply(
+                        request.channel(), request.playerId(), lines, onDone, droppable));
     }
 
     private void echoWhisper(ClaudeRequest request, Output out) {

@@ -447,4 +447,43 @@ class AnthropicClientTest {
         ApiResult.Kind kind = failure(call()).kind();
         assertTrue(kind == ApiResult.Kind.BAD_RESPONSE || kind == ApiResult.Kind.NETWORK, kind.name());
     }
+
+    @Test
+    void stalledBodyAfterHeadersTimesOut() throws Exception {
+        try (java.net.ServerSocket raw = new java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress())) {
+            Thread t =
+                    new Thread(
+                            () -> {
+                                try (java.net.Socket sock = raw.accept()) {
+                                    sock.getInputStream().read(new byte[8192]);
+                                    sock.getOutputStream()
+                                            .write(
+                                                    ("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n"
+                                                                    + "content-length: 1000\r\n\r\n{")
+                                                            .getBytes(StandardCharsets.UTF_8));
+                                    sock.getOutputStream().flush();
+                                    Thread.sleep(15_000);
+                                } catch (Exception ignored) {
+                                    // test over
+                                }
+                            });
+            t.setDaemon(true);
+            t.start();
+            settings =
+                    new AnthropicClient.Settings(
+                            "http://127.0.0.1:" + raw.getLocalPort(),
+                            "m",
+                            10,
+                            Duration.ofSeconds(1),
+                            "low",
+                            false,
+                            2);
+            long start = System.nanoTime();
+            ApiResult r =
+                    client.send(new AnthropicClient.Request(PLAYER, "S", List.of(), "hi"))
+                            .get(8, TimeUnit.SECONDS);
+            assertEquals(ApiResult.Kind.TIMEOUT, failure(r).kind());
+            assertTrue((System.nanoTime() - start) / 1_000_000L < 5000);
+        }
+    }
 }

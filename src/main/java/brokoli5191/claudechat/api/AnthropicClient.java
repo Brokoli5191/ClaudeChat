@@ -95,6 +95,12 @@ public final class AnthropicClient implements ApiClient {
     }
 
     @Override
+    public boolean hasKey() {
+        String key = apiKey.get();
+        return key != null && !key.isBlank();
+    }
+
+    @Override
     public CompletableFuture<ApiResult> send(Request request) {
         String key = apiKey.get();
         if (key == null || key.isBlank()) {
@@ -125,16 +131,34 @@ public final class AnthropicClient implements ApiClient {
             return CompletableFuture.completedFuture(
                     new ApiResult.Failure(ApiResult.Kind.NETWORK, "invalid api.base-url", null));
         }
-        return this.http
-                .sendAsync(
+        // HttpRequest.timeout only covers the response headers, so the whole exchange (body
+        // included) gets its own deadline. Cancelling aborts the underlying exchange.
+        AtomicBoolean timedOut = new AtomicBoolean();
+        CompletableFuture<HttpResponse<byte[]>> exchange =
+                this.http.sendAsync(
                         http,
                         HttpResponse.BodyHandlers.limiting(
-                                HttpResponse.BodyHandlers.ofByteArray(), MAX_RESPONSE_BYTES))
-                .handle(
-                        (response, error) ->
-                                error != null
-                                        ? CompletableFuture.completedFuture(failure(error, key))
-                                        : handle(request, key, response, tool, retried429))
+                                HttpResponse.BodyHandlers.ofByteArray(), MAX_RESPONSE_BYTES));
+        CompletableFuture<Void> deadline =
+                CompletableFuture.runAsync(
+                        () -> {
+                            timedOut.set(true);
+                            exchange.cancel(true);
+                        },
+                        CompletableFuture.delayedExecutor(
+                                Math.max(1L, s.timeout().toMillis()), TimeUnit.MILLISECONDS));
+        return exchange.handle(
+                        (response, error) -> {
+                            deadline.cancel(false);
+                            if (error != null) {
+                                return CompletableFuture.completedFuture(
+                                        timedOut.get()
+                                                ? new ApiResult.Failure(
+                                                        ApiResult.Kind.TIMEOUT, "request timed out", null)
+                                                : failure(error, key));
+                            }
+                            return handle(request, key, response, tool, retried429);
+                        })
                 .thenCompose(f -> f);
     }
 

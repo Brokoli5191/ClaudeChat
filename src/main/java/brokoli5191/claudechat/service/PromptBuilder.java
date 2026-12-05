@@ -1,6 +1,7 @@
 package brokoli5191.claudechat.service;
 
 import brokoli5191.claudechat.model.Channel;
+import brokoli5191.claudechat.model.ChatTurn;
 import brokoli5191.claudechat.mood.Mode;
 import java.util.List;
 
@@ -10,7 +11,34 @@ public final class PromptBuilder {
     /** Warn threshold for persona plus knowledge, in characters of UTF-8 bytes (spec 5.1). */
     public static final int SIZE_WARNING_BYTES = 20 * 1024;
 
+    /** Upper bound for the estimated prompt size, in tokens (spec 11). */
+    public static final int MAX_PROMPT_TOKENS = 50_000;
+
     private PromptBuilder() {}
+
+    /** Rough token estimate: characters of the whole prompt divided by 3 (spec 11). */
+    public static int estimateTokens(String system, List<ChatTurn> history, String userTurn) {
+        long chars = system.length() + userTurn.length();
+        for (ChatTurn t : history) {
+            chars += (t.user() == null ? 0 : t.user().length());
+            chars += (t.assistant() == null ? 0 : t.assistant().length());
+        }
+        return (int) Math.min(Integer.MAX_VALUE, chars / 3);
+    }
+
+    /**
+     * The history as it may be sent: the oldest pairs are dropped until the estimated prompt is
+     * below {@link #MAX_PROMPT_TOKENS} or no history is left (spec 11).
+     */
+    public static List<ChatTurn> fitHistory(String system, List<ChatTurn> history, String userTurn) {
+        int from = 0;
+        while (from < history.size()
+                && estimateTokens(system, history.subList(from, history.size()), userTurn)
+                        > MAX_PROMPT_TOKENS) {
+            from++;
+        }
+        return from == 0 ? history : List.copyOf(history.subList(from, history.size()));
+    }
 
     /** Core prompt (with {server_version} filled in), then persona and server notes. */
     public static String buildSystem(

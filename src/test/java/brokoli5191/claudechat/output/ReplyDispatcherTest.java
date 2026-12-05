@@ -216,4 +216,27 @@ class ReplyDispatcherTest {
         assertEquals(List.of("a:l1"), sent);
         assertEquals(List.of("2"), done, "queued replies are released, the running one is simply lost");
     }
+
+    @Test
+    void droppableRepliesGoFirstWhenTheQueueOverflows() {
+        UUID a = id('a');
+        List<String> done = new ArrayList<>();
+        dispatcher.submit(new ReplyDispatcher.Reply(Channel.PUBLIC, a, List.of("play", "more"), null));
+        for (int i = 0; i < 5; i++) {
+            String n = "real" + i;
+            dispatcher.submit(
+                    new ReplyDispatcher.Reply(Channel.PUBLIC, a, List.of(n), () -> done.add(n)));
+        }
+        for (int i = 0; i < 3; i++) {
+            String n = "typing" + i;
+            dispatcher.submit(
+                    new ReplyDispatcher.Reply(
+                            Channel.PUBLIC, a, List.of(n), () -> done.add(n), true));
+        }
+        clock.runAll();
+        assertEquals(
+                List.of("a:play", "a:more", "a:real0", "a:real1", "a:real2", "a:real3", "a:real4"),
+                sent);
+        assertTrue(done.containsAll(List.of("typing0", "typing1", "typing2")));
+    }
 }
