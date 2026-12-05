@@ -1,9 +1,11 @@
 package brokoli5191.claudechat.mood;
 
-/** Prompt modes the model sees. Local-only outcomes (refusal, redirect) are added in phase 6. */
+/** Request modes (spec 3.1). REFUSE and REDIRECT are answered locally, without an API call. */
 public enum Mode {
-    ANSWER,
+    REFUSE,
+    REDIRECT,
     DERAIL,
+    ANSWER,
     PLEAD,
     FORCED_YIELD
 }

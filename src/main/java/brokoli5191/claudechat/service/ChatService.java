@@ -5,7 +5,10 @@ import brokoli5191.claudechat.api.AnthropicClient;
 import brokoli5191.claudechat.api.ApiResult;
 import brokoli5191.claudechat.config.PluginConfig;
 import brokoli5191.claudechat.config.SaltStore;
+import brokoli5191.claudechat.event.EventFeed;
+import brokoli5191.claudechat.mood.ControlTags;
 import brokoli5191.claudechat.mood.Mode;
+import brokoli5191.claudechat.mood.MoodService;
 import brokoli5191.claudechat.format.ChatTemplate;
 import brokoli5191.claudechat.format.ReplyFormatter;
 import brokoli5191.claudechat.model.Channel;
@@ -24,13 +27,14 @@ import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 /**
- * Entry point for every addressed message: asks the API and sends the reply through the output
- * pipeline. Memory is wired in (phase 5). Mood and limits (phases 6 and 7) are not yet, so every
- * request is still an ANSWER.
+ * Entry point for every addressed message: rolls the mood, asks the API (unless the mood answers
+ * locally) and sends the reply through the output pipeline. Limits (phase 7) are not wired yet.
  */
 public final class ChatService {
 
     private static final String FALLBACK_REFUSAL = "na";
+
+    private static final String FALLBACK_REDIRECT = "frag {alias}";
 
     private static final String DEFAULT_PUBLIC = "&7[&cAI&7] &f{name}&7: &f{message}";
 
@@ -51,12 +55,21 @@ public final class ChatService {
     private final AnthropicClient client;
     private final MemoryService memory;
     private final ChannelContext context;
+    private final EventFeed events;
+    private final MoodService mood;
     private Output output;
 
-    public ChatService(ClaudeChatPlugin plugin, MemoryService memory, ChannelContext context) {
+    public ChatService(
+            ClaudeChatPlugin plugin,
+            MemoryService memory,
+            ChannelContext context,
+            EventFeed events,
+            MoodService mood) {
         this.plugin = plugin;
         this.memory = memory;
         this.context = context;
+        this.events = events;
+        this.mood = mood;
         this.dispatcher =
                 new ReplyDispatcher(
                         (task, ticks) -> Bukkit.getScheduler().runTaskLater(plugin, task, ticks),
@@ -84,16 +97,29 @@ public final class ChatService {
 
     /** Safe to call from any thread. */
     public void handle(ClaudeRequest request) {
+        MoodService.Decision decision =
+                mood.decide(request.playerId(), request.playerName(), request.text());
+        if (decision.mode() == Mode.REFUSE || decision.mode() == Mode.REDIRECT) {
+            String line =
+                    decision.mode() == Mode.REFUSE
+                            ? plugin.refusals().next(FALLBACK_REFUSAL)
+                            : plugin.redirects()
+                                    .next(FALLBACK_REDIRECT)
+                                    .replace("{alias}", decision.alias());
+            // Local outcome, no API call. The pair goes into the history (spec 6.1).
+            Bukkit.getScheduler().runTask(plugin, () -> reply(request, line, true));
+            return;
+        }
         // Snapshot now, before later chat lines arrive while the history loads.
         List<String> chat = request.channel() == Channel.PUBLIC ? context.snapshot() : List.of();
         String userTurn =
                 PromptBuilder.buildUserTurn(
                         new PromptBuilder.Turn(
-                                Mode.ANSWER,
-                                0,
-                                List.of(),
+                                decision.mode(),
+                                decision.attempt(),
+                                events.snapshot(),
                                 chat,
-                                null,
+                                decision.originalQuestion(),
                                 request.playerName(),
                                 request.channel(),
                                 request.text()));
@@ -109,11 +135,15 @@ public final class ChatService {
                 .whenComplete(
                         (result, error) ->
                                 Bukkit.getScheduler()
-                                        .runTask(plugin, () -> complete(request, result, error)));
+                                        .runTask(plugin, () -> complete(request, decision, result, error)));
     }
 
     /** Main thread only. */
-    private void complete(ClaudeRequest request, ApiResult result, Throwable error) {
+    private void complete(
+            ClaudeRequest request,
+            MoodService.Decision decision,
+            ApiResult result,
+            Throwable error) {
         if (error != null || result == null) {
             plugin.getLogger().warning("API request failed unexpectedly: " + error);
             systemMessage(request, plugin.pluginConfig().messages().error());
@@ -121,14 +151,23 @@ public final class ChatService {
         }
         switch (result) {
             case ApiResult.Success ok -> {
-                String text = ok.text();
+                // Control tags go first, before anything else looks at the text (spec 3.2).
+                ControlTags.Parsed parsed = ControlTags.parse(ok.text());
+                String text = parsed.text();
                 boolean refuse = ok.localRefusal();
                 if (!refuse && output().roleBreak().matches(text)) {
                     plugin.getLogger()
                             .fine("Role break in reply, request " + ok.requestId() + ". Replaced.");
                     refuse = true;
                 }
-                reply(request, refuse ? plugin.refusals().next(FALLBACK_REFUSAL) : text, true);
+                if (!refuse && parsed.yield() && decision.mode() == Mode.PLEAD) {
+                    mood.yielded(request.playerId());
+                }
+                // Spec 2.5: an API refusal leaves no pair in the history, a role break does.
+                reply(
+                        request,
+                        refuse ? plugin.refusals().next(FALLBACK_REFUSAL) : text,
+                        !ok.localRefusal());
             }
             case ApiResult.Failure f -> {
                 plugin.getLogger()

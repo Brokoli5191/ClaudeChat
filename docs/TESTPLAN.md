@@ -40,6 +40,15 @@ Checks that need a real Minecraft client or a live server. Tick them manually. E
 - [ ] Public chat lines written before a "claude" request show up in the answer (e.g. "claude was hab ich grad geschrieben"). In a whisper they are not used.
 - [ ] Stopping the server right after a reply logs no SQLite error.
 ## Phase 6: Laune und Ereignisse
+- [ ] Over a few dozen requests some are refused locally with a line from `refusals.txt` (no API call, no cost), followed by a "bitte" attempt that is answered in PLEAD mode.
+- [ ] After a refusal, plain "bitte" does not move Claude, a real compliment does. The `<<yield>>` tag never appears in the chat.
+- [ ] After six attempts Claude gives in (FORCED_YIELD) and answers the original question.
+- [ ] After giving in, no new refusal happens for 10 minutes for that player.
+- [ ] With `_Sanax` online, some requests are answered with "frag joe" style lines. The next request of that player is always answered normally, however much time passes. When `_Sanax` asks himself, he is never redirected.
+- [ ] A refusal or redirect line appears in the player's history: ask "claude was hab ich dich vorhin gefragt" afterwards.
+- [ ] Die in lava, then ask "claude was is mit dem Max passiert": the reply refers to the death (check that the event text in the prompt is readable English, not a translation key).
+- [ ] Advancement (chat-announced only), join, quit and sleeping in a bed show up as events, and each can be switched off in `events:`. Events are not listed after 60 minutes.
+- [ ] Claude never comments on events unprompted.
 ## Phase 7: Limits
 ## Phase 8: Commands und Websuche
 ## Phase 9: Robustheit

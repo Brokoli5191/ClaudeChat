@@ -3,7 +3,10 @@ package brokoli5191.claudechat;
 import brokoli5191.claudechat.config.ApiKeyLoader;
 import brokoli5191.claudechat.config.PluginConfig;
 import brokoli5191.claudechat.listener.ChatTriggerListener;
+import brokoli5191.claudechat.event.EventFeed;
 import brokoli5191.claudechat.listener.MsgInterceptListener;
+import brokoli5191.claudechat.listener.ServerEventListener;
+import brokoli5191.claudechat.mood.MoodService;
 import brokoli5191.claudechat.mood.LinePool;
 import brokoli5191.claudechat.service.PromptBuilder;
 import brokoli5191.claudechat.service.ChannelContext;
@@ -33,6 +36,9 @@ public final class ClaudeChatPlugin extends JavaPlugin {
     private ChannelContext channelContext;
     private volatile String systemPrompt = "";
     private volatile LinePool refusals = new LinePool(List.of(), new Random());
+    private volatile LinePool redirects = new LinePool(List.of(), new Random());
+    private MoodService mood;
+    private EventFeed eventFeed;
 
     @Override
     public void onEnable() {
@@ -55,7 +61,16 @@ public final class ClaudeChatPlugin extends JavaPlugin {
         }
         channelContext =
                 new ChannelContext(() -> pluginConfig.publicContext(), java.time.Clock.systemUTC());
-        ChatService chat = new ChatService(this, memory, channelContext);
+        eventFeed = new EventFeed(() -> pluginConfig.events(), java.time.Clock.systemUTC());
+        mood =
+                new MoodService(
+                        () -> pluginConfig.mood(),
+                        () -> pluginConfig.redirect(),
+                        () -> Bukkit.getOnlinePlayers().stream().map(p -> p.getName()).toList(),
+                        new Random(),
+                        java.time.Clock.systemUTC());
+        ChatService chat = new ChatService(this, memory, channelContext, eventFeed, mood);
+        getServer().getPluginManager().registerEvents(new ServerEventListener(this, eventFeed), this);
         getServer()
                 .getPluginManager()
                 .registerEvents(new ChatTriggerListener(this, chat, channelContext), this);
@@ -97,7 +112,7 @@ public final class ClaudeChatPlugin extends JavaPlugin {
         }
     }
 
-    /** Reads persona.md, knowledge.md and refusals.txt from the plugin folder. */
+    /** Reads persona.md, knowledge.md, refusals.txt and redirects.txt from the plugin folder. */
     private void loadPromptFiles() {
         Path dir = getDataFolder().toPath();
         String persona = readText(dir.resolve("persona.md"));
@@ -119,6 +134,11 @@ public final class ClaudeChatPlugin extends JavaPlugin {
         } catch (java.io.IOException e) {
             getLogger().warning("Could not read refusals.txt: " + e.getMessage());
         }
+        try {
+            redirects = LinePool.load(dir.resolve("redirects.txt"), new Random());
+        } catch (java.io.IOException e) {
+            getLogger().warning("Could not read redirects.txt: " + e.getMessage());
+        }
     }
 
     private String readText(Path file) {
@@ -136,6 +156,14 @@ public final class ClaudeChatPlugin extends JavaPlugin {
 
     public LinePool refusals() {
         return refusals;
+    }
+
+    public LinePool redirects() {
+        return redirects;
+    }
+
+    public MoodService mood() {
+        return mood;
     }
 
     public PluginConfig pluginConfig() {

@@ -6,7 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
+import java.util.random.RandomGenerator;
 
 /**
  * File-backed pool of canned lines (refusals.txt, redirects.txt). A '|' inside a line separates
@@ -14,15 +14,13 @@ import java.util.Random;
  */
 public final class LinePool {
 
-    private final List<String> lines;
-    private final Random random;
+    private final ShuffleBag<String> bag;
 
-    public LinePool(List<String> lines, Random random) {
-        this.lines = List.copyOf(lines);
-        this.random = random;
+    public LinePool(List<String> lines, RandomGenerator random) {
+        this.bag = new ShuffleBag<>(lines, random);
     }
 
-    public static LinePool load(Path file, Random random) throws IOException {
+    public static LinePool load(Path file, RandomGenerator random) throws IOException {
         List<String> out = new ArrayList<>();
         for (String raw : Files.readAllLines(file, StandardCharsets.UTF_8)) {
             String line = raw.strip();
@@ -33,11 +31,11 @@ public final class LinePool {
     }
 
     public boolean isEmpty() {
-        return lines.isEmpty();
+        return bag.isEmpty();
     }
 
-    /** A random line, or the given fallback when the pool is empty. */
+    /** The next line of the shuffle bag (spec 3.4), or the given fallback when the pool is empty. */
     public String next(String fallback) {
-        return lines.isEmpty() ? fallback : lines.get(random.nextInt(lines.size()));
+        return bag.isEmpty() ? fallback : bag.next();
     }
 }
