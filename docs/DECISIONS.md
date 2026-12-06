@@ -20,7 +20,7 @@ Der Nutzer fand den Plead-Mechanismus nervig. `PLEAD`, `FORCED_YIELD`, der Schmo
 - Nach `REFUSE` bekommt der Spieler dasselbe Flag wie nach `REDIRECT`. Seine nächste Anfrage ist `ANSWER` ohne Würfeln. Das Flag läuft nie ab, `/claudechat reset` löscht es. Das REFUSE-Paar steht weiter im Verlauf.
 - `mood.refuse-cooldown-minutes` (10) bleibt, bedeutet aber jetzt: Kein neues `REFUSE` für diesen Spieler, bis die Zeit seit seinem letzten `REFUSE` vergangen ist (früher: seit dem Ende des Schmollens).
 - Neue Defaults: `mood.refuse-chance` 0.10, `mood.derail-chance` 0.05, `redirect.chance` bleibt 0.10, `events.join-quit` und `events.sleep` false.
-- Es gibt keine Migration bestehender Server-Configs. Alte Schlüssel in einer vorhandenen `config.yml` werden ignoriert.
+- Für bestehende Server gibt es eine Upgrade-Migration, siehe den letzten Eintrag von fix-3.
 
 ## fix-3 / Spec 3.2 und 3.5: Flag und Gesprächsfenster (Entscheidung des Orchestrators)
 
@@ -67,3 +67,11 @@ Der Default-`system-prompt` in `config.yml` und der Prompt in Spec 5.1 sind der 
 ## fix-3: persona.md
 
 `persona.md` ist ausgetauscht (separater Commit). Im Code hängt nichts an ihrer Struktur: `PromptBuilder` hängt den ganzen Inhalt unter `# Persona` an, es gibt keine Abschnittsnamen im Code.
+
+## fix-3 / Spec 11: Upgrade-Migration für 0.1.x
+
+Der Nutzer hat entschieden: Die Migration wird gebaut (ersetzt die frühere Vorgabe „keine Migration“). `saveResource` überschreibt nie, also liefe ein aktualisierter Server mit alter Config und alter Persona weiter. Details in Spec 11 („Upgrade von älteren Versionen“).
+
+- `config-version` ist ein neuer Top-Level-Schlüssel (bundled `2`), fehlt er, ist es Version 1. Migriert wird schrittweise, jeder Schritt eine eigene Einheit (`ConfigMigration.STEPS`), in `PluginState.load`, also beim Start und bei Reload. Idempotent, weil danach `config-version: 2` in der Datei steht.
+- Der Default von 0.1.3 (`git show fe70950`) liegt für `config.yml` und die vier Textdateien unter `src/main/resources/migration/v1/`. Die Kopien von `refusals.txt`, `redirects.txt` und `knowledge.md` sind identisch mit den aktuellen Dateien (per Test abgesichert), dort ändert die Migration nichts.
+- Eigene Entscheidungen: Die neue Datei wird mit `YamlConfiguration` aus dem neuen Default aufgebaut und gespeichert. Kommentare bleiben erhalten, die Schreibweise der Werte wird dabei vereinheitlicht (Listen im Blockstil, Strings ohne unnötige Anführungszeichen). Die Textdateien werden nur im Rahmen dieses Schritts behandelt (nicht bei jedem Laden), damit die Warnung für eine eigene `persona.md` genau einmal erscheint. Schlägt die Migration fehl, wirft der Reload (strict) einen Fehler und behält den alten Stand, beim Start wird gewarnt und mit den Dateien weitergearbeitet, wie sie sind. Die Zusammenfassung zeigt nur Schlüsselnamen, nie Werte.

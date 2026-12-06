@@ -180,7 +180,7 @@ public final class ClaudeChatPlugin extends JavaPlugin {
     private PluginState.Loaded loadState(boolean strict) {
         return PluginState.load(
                 getDataFolder().toPath(),
-                () -> getResource("config.yml"),
+                this::getResource,
                 System::getenv,
                 minecraftVersion,
                 strict);
@@ -189,6 +189,7 @@ public final class ClaudeChatPlugin extends JavaPlugin {
     /** Main thread only: makes a loaded snapshot the current one and logs what changed. */
     private void apply(PluginState.Loaded loaded) {
         loaded.warnings().forEach(getLogger()::warning);
+        loaded.infos().forEach(getLogger()::info);
         state = loaded.state();
         var key = loaded.state().apiKey();
         if (key.present()) {

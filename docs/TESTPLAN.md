@@ -139,3 +139,6 @@ Automatisch geprüft: `ChatServiceTest` (Gesprächsfenster, REFUSE mit Folgeanfr
 - [ ] Mehrere Spieler gleichzeitig mit offenem Fenster: jeder bekommt nur Antworten auf seine eigenen Nachrichten, die öffentliche Ausgabe verschachtelt nicht.
 - [ ] Server stoppen (auch während einer Anfrage): `onDisable` dauert insgesamt höchstens rund 5 Sekunden.
 - [ ] Join, Quit und Schlafen tauchen nicht mehr als Ereignisse auf (Default aus).
+- [ ] Update einer echten 0.1.3-Installation: Jar tauschen, Server starten. Im Log steht einmal die Zusammenfassung ("Upgraded config.yml from version 1 to 2 ..."), `config.yml.bak-v1` liegt daneben, `config.yml` hat `config-version: 2`, die neuen Defaults (`output.max-lines: 2`, `typo-chance: 0.04`, `conversation:`), und ein eigenes `chat-format.public` ist unverändert.
+- [ ] Dabei: eine unveränderte alte `persona.md` ist durch die neue ersetzt. Eine selbst geänderte bleibt, im Log steht eine Warnung.
+- [ ] Zweiter Start und `/claudechat reload` danach: keine weitere Migrationsmeldung, keine Datei ändert sich.

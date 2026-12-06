@@ -34,7 +34,7 @@ class PluginStateTest {
     }
 
     private PluginState.Loaded load(boolean strict) {
-        return PluginState.load(dir, () -> resource("config.yml"), k -> null, "26.3", strict);
+        return PluginState.load(dir, PluginStateTest::resource, k -> null, "26.3", strict);
     }
 
     @Test
@@ -81,7 +81,7 @@ class PluginStateTest {
     void environmentKeyWins() throws Exception {
         var loaded =
                 PluginState.load(
-                        dir, () -> resource("config.yml"), Map.of("ANTHROPIC_API_KEY", "sk-env")::get, "26.3", true);
+                        dir, PluginStateTest::resource, Map.of("ANTHROPIC_API_KEY", "sk-env")::get, "26.3", true);
         assertEquals(ApiKeyLoader.Source.ENVIRONMENT, loaded.state().apiKey().source().orElseThrow());
     }
 

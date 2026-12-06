@@ -45,6 +45,14 @@ Das Modell kennt nur seine Trainingsdaten. Was Claude über euren Server wissen 
 
 `persona.md` beschreibt Persönlichkeit und Schreibstil. `refusals.txt` und `redirects.txt` sind die Pools für lokale Ablehnungen und Weiterverweise, eine Zeile pro Eintrag, `|` trennt mehrere Chatnachrichten. Alle vier Dateien werden mit `/claudechat reload` neu gelesen.
 
+## Update von einer älteren Version (0.1.x)
+
+Beim ersten Start mit der neuen Version aktualisiert das Plugin die Dateien in `plugins/ClaudeChat/` selbst:
+
+- `config.yml` bekommt die neuen Standardwerte (neuer Systemprompt, weniger Tippfehler, Gesprächsfenster und so weiter). Was du selbst geändert hast, zum Beispiel das Chatformat, bleibt. Die alte Datei liegt vorher als `config.yml.bak-v1` daneben. Entfernte Schlüssel fallen weg.
+- `persona.md` wird durch die neue ersetzt, wenn du sie nie geändert hast. Hast du sie angepasst, bleibt deine Fassung und im Log steht eine Warnung. Die neue Standard-Persona liegt dann nur im Jar, du kannst sie dir von dort holen.
+- Im Log steht einmal eine kurze Zusammenfassung, was passiert ist. Bei jedem weiteren Start oder `/claudechat reload` passiert nichts mehr.
+
 ## Befehle
 
 | Befehl | Recht | Funktion |

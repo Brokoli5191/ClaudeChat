@@ -1,0 +1,13 @@
+# One redirect per line. {alias} is replaced with the target's nickname. | splits into separate chat messages. Lines starting with # are ignored.
+frag {alias}
+frag {alias} | der weiß des
+{alias} fragen
+frag halt {alias}
+kp | frag {alias}
+des weiß {alias}
+geh {alias} nerven
+{alias} is eh online | frag den
+frag {alias} nd mich
+ich bin nd die hotline | frag {alias}
+{alias} kennt sich da aus
+heast {alias} | du bist dran

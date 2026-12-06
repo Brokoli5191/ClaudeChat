@@ -436,6 +436,7 @@ Brigadier über `getLifecycleManager()` und `LifecycleEvents.COMMANDS`, mit Tab-
 ## 11. config.yml (Defaults)
 
 ```yaml
+config-version: 2             # used by the upgrade migration, do not change
 bot-name: "Claude"
 model: "claude-haiku-5-5"
 max-tokens: 1024
@@ -539,6 +540,19 @@ messages:
   error: "Da ist was schiefgelaufen, versuch's nochmal."
 ```
 
+### Upgrade von älteren Versionen
+
+`saveResource` überschreibt nie, ein Server, der von 0.1.x aktualisiert, würde sonst mit den alten Defaults weiterlaufen (alter Systemprompt ohne `CONTINUE`/`<<skip>>`, alte Chancen, alte Persona). Deshalb gibt es die Migration `ConfigMigration`, die im gemeinsamen Ladepfad (`PluginState.load`) läuft, also beim Start und bei `/claudechat reload` (dort abseits des Main-Threads), und idempotent ist.
+
+- Die `config.yml` trägt den Schlüssel `config-version` (aktuell `2`). Fehlt er, gilt die Datei als Version 1. Die Migration läuft Schritt für Schritt (1→2, später 2→3 usw., jeder Schritt eine eigene kleine Einheit) bis zur aktuellen Version. Eine fehlende, kaputte oder neuere Datei wird nicht angefasst.
+- **Schritt 1→2, `config.yml`:** Zuerst Sicherung als `config.yml.bak-v1` (eine vorhandene Sicherung wird nie überschrieben). Dann wird die neue Default-Datei (mit Kommentaren) als Grundlage genommen und jeder Wert des Nutzers darübergelegt, der vom Default von 0.1.3 abweicht und in Version 2 noch existiert. Werte, die dem alten Default entsprechen, bekommen den neuen Default (der Systemprompt wird als geparster String verglichen, Listen als Ganzes). Entfernte Schlüssel (`mood.force-yield-after`, `mood.sulk-timeout-minutes`) entfallen, neue (`conversation.*`, `config-version`) kommen dazu, unbekannte Zusatzschlüssel des Nutzers bleiben. Die Defaults von 0.1.3 liegen als Ressource unter `migration/v1/`.
+- **Schritt 1→2, Textdateien** (`persona.md`, `knowledge.md`, `refusals.txt`, `redirects.txt`), jeweils im Vergleich mit dem Default von 0.1.3:
+  - Ist die Datei byteidentisch mit dem alten Default und der neue Default ist anders: sie wird durch den neuen Default ersetzt.
+  - Weicht sie vom alten Default ab und der neue Default ist anders: sie bleibt, im Log steht eine WARNUNG.
+  - Ist der neue Default gleich dem alten (`refusals.txt`, `redirects.txt`, `knowledge.md`), oder ist die Datei schon der neue Default: keine Änderung.
+  - Eine fehlende Datei legt wie immer das Kopieren der Ressourcen an.
+- Nach einer Migration steht eine kurze Zusammenfassung im Log: Schlüssel mit neuem Default, entfernte, hinzugefügte, behaltene eigene Werte und je Textdatei ersetzt, mit Warnung behalten oder unverändert. Läuft keine Migration, wird nichts zusätzlich geloggt.
+
 Ab 100.000 Token Prompt-Länge gelten bei Haiku 5.5 die fünffachen Preise. Unsere Prompts liegen weit darunter. Schätzt der `PromptBuilder` (Zeichen ÷ 3) einen Prompt trotzdem auf über 50.000 Token, wird der älteste Verlauf gekürzt, bis er darunter liegt.
 
 Fehlt ein Preis oder ist er `null`, zeigt das Plugin nur Token-Zahlen, warnt einmal im Log und **blockiert alle Requests über das Budget**: Es scheitert geschlossen.
@@ -555,6 +569,7 @@ ClaudeChat/
    ├─ main/java/brokoli5191/claudechat/
    │  ├─ ClaudeChatPlugin.java
    │  ├─ config/PluginConfig.java          (immutable record, built on load/reload)
+   │  ├─ config/ConfigMigration.java       (upgrade of old config.yml and default files, see 11)
    │  ├─ command/ClaudeChatCommand.java
    │  ├─ listener/ChatTriggerListener.java
    │  ├─ listener/MsgInterceptListener.java (msg/tell/w + r/reply)
@@ -593,7 +608,7 @@ ClaudeChat/
    └─ test/java/brokoli5191/claudechat/     (JUnit 5)
 ```
 
-Package `brokoli5191.claudechat`, `author: Brokoli5191`, Website `cowsay.win`. Ressourcendateien werden beim ersten Start per `saveResource` nur angelegt, wenn sie fehlen. Bestehende Dateien werden nie überschrieben.
+Package `brokoli5191.claudechat`, `author: Brokoli5191`, Website `cowsay.win`. Ressourcendateien werden beim ersten Start per `saveResource` nur angelegt, wenn sie fehlen. Bestehende Dateien werden beim Kopieren nie überschrieben, nur die Upgrade-Migration (11) ersetzt unveränderte Alt-Defaults.
 
 ---
 

@@ -13,7 +13,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
@@ -30,8 +29,11 @@ public record PluginState(
         LinePool redirects,
         ApiKeyLoader.Result apiKey) {
 
-    /** A snapshot plus the warnings collected while reading, to be logged by the caller. */
-    public record Loaded(PluginState state, List<String> warnings) {}
+    /**
+     * A snapshot plus the warnings and info lines (the upgrade summary) collected while reading,
+     * to be logged by the caller.
+     */
+    public record Loaded(PluginState state, List<String> warnings, List<String> infos) {}
 
     /**
      * Reads all files from {@code dir}.
@@ -42,14 +44,25 @@ public record PluginState(
      */
     public static Loaded load(
             Path dir,
-            Supplier<InputStream> bundledConfig,
+            Function<String, InputStream> resources,
             Function<String, String> env,
             String minecraftVersion,
             boolean strict) {
         List<String> warnings = new ArrayList<>();
+        List<String> infos = new ArrayList<>();
+
+        // Upgrade files of an older version first, so everything below reads the new state.
+        try {
+            ConfigMigration.Result migrated = ConfigMigration.migrate(dir, resources);
+            infos.addAll(migrated.infos());
+            warnings.addAll(migrated.warnings());
+        } catch (IllegalStateException e) {
+            if (strict) throw e;
+            warnings.add(e.getMessage() + ". Using the files as they are.");
+        }
 
         YamlConfiguration defaults = new YamlConfiguration();
-        try (InputStream in = bundledConfig.get();
+        try (InputStream in = resources.apply("config.yml");
                 Reader r = new InputStreamReader(in, StandardCharsets.UTF_8)) {
             defaults.load(r);
         } catch (IOException | InvalidConfigurationException | RuntimeException e) {
@@ -90,7 +103,8 @@ public record PluginState(
         LinePool refusals = pool(dir.resolve("refusals.txt"), warnings);
         LinePool redirects = pool(dir.resolve("redirects.txt"), warnings);
         ApiKeyLoader.Result key = ApiKeyLoader.load(env, dir);
-        return new Loaded(new PluginState(config, system, refusals, redirects, key), warnings);
+        return new Loaded(
+                new PluginState(config, system, refusals, redirects, key), warnings, infos);
     }
 
     private static LinePool pool(Path file, List<String> warnings) {
