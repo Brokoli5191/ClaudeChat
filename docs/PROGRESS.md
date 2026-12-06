@@ -22,3 +22,17 @@ Scope: (1) `claudechat.use` gates chat trigger, /msg, /r + DECISIONS.md + plugin
 - [x] E2E with the released jar on a fresh Paper 26.3 server: first start clean, 2x 61/61, no brokoli5191 stack frames
 
 Open (not in fix-2): A3, A4/C9, A5, B5, C5, C6, C8, C11, nits (A1 deadline restarts on 429 retry, no-key logged as ANSWER).
+
+## fix-3 (0.2.0)
+
+Scope: (1) remove PLEAD/FORCED_YIELD/sulk/<<yield>>, REFUSE flag like REDIRECT, (2) conversation window with CONTINUE and <<skip>>, (3) strip speaker prefixes, max-lines 2, (4) typo-chance 0.04 and only lines with 4+ words, (5) join-quit/sleep events off, (6) refuse 0.10, derail 0.05, (7) onDisable shared 5 s budget, (8) new core prompt verbatim, (9) new persona.md verbatim.
+
+Orchestrator decisions: "-" prefix only as list marker (coordinates), pool lines not cut by max-lines, other player's name matched as whole word, a flag is consumed only by a sent reply (a skipped CONTINUE keeps it), CONTINUE silent when blocked/no permission/budget/capacity.
+
+- [x] persona.md replaced verbatim by orchestrator (sha256 4862d504…8e938d6277)
+- [ ] Implementation (phase-implementer)
+- [ ] Upgrade path for existing servers (old config.yml/persona.md are not overwritten): asked the user
+- [ ] Review (phase-reviewer)
+- [ ] version=0.2.0, push session branch and main
+- [ ] Release v0.2.0 with ClaudeChat-0.2.0.jar
+- [ ] E2E with the released jar on a fresh Paper 26.3 server
