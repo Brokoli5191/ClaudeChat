@@ -75,4 +75,6 @@ Orchestrator decisions: Sonnet 5.5 rejects `thinking: {type: "disabled"}` with a
 
 - [x] persona.md v4 replaced verbatim by orchestrator, with the item 9 changes (sha256 c7a1c7ce…155798e0), no " / " left in persona or core prompt
 - [x] knowledge.md default written by orchestrator after fact-check (sha256 1ba15294…): WebFetch blocked for minecraft.net and feedback.minecraft.net, checked via web search snippets of official pages. Corrections: "Chaos Cubed" not "Cubes", geyser on magma OR lava (lava erupts continuously), more-water-higher removed, sulfur gas causes nausea, only large sulfur cubes bucketable, zombie horses on peaceful removed, camp maps lead to other camps and structures (not mansions/monuments), cushion shift line removed, months added. Sources go to DECISIONS.md after the implementer commit
-- [ ] Implementation items 1-5, 7, 8 (phase-implementer running)
+- [x] Implementation items 1-5, 7, 8 (phase-implementer): b34737d, 413 tests, E2E 81/81. NameMention removed, RecentLines (in memory, last 8 per player and public), Humanizer.humanizePool skips the lol strip for pool lines, guard is Spec 6.4, persona backup collision -> persona.md.bak-v3.2
+- [x] knowledge.md sources and corrections in DECISIONS.md
+- [ ] Review (phase-reviewer)

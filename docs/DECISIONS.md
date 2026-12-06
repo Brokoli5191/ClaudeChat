@@ -176,3 +176,37 @@ Das weicht von der wörtlichen Vorgabe des Nutzers ("immer ein Zeilenumbruch") a
 - Eigene Entscheidung: Eine Warnung "eigene `persona.md` behalten" aus Schritt 1→2 oder 2→3 derselben Migration wird verworfen, wenn Schritt 3→4 die Datei ersetzt, weil sie dann falsch wäre.
 - `knowledge.md`: war leer (v3-Default) → neuer Default. Sonst Block anhängen (Leerzeile davor, Zeilenumbruch am Ende), außer es gibt schon die Zeile `## Neuere Versionen` (getrimmt). Eigene Entscheidung: Ist der mitgelieferte Default selbst leer, ändert sich nichts; besteht die eigene Datei nur aus Leerraum, wird sie so behandelt wie jede eigene Datei (der Block steht dann allein).
 - Der Kommentarblock mit Haiku bleibt erhalten (Test), die Preise-Reihenfolge und andere Kommentare auch.
+
+## fix-6 / Spec 5.2: Default von `knowledge.md` (Faktencheck des Orchestrators)
+
+Der gelieferte Entwurf wurde vor dem Einbau gegen die offiziellen Changelogs geprüft (minecraft.net-Artikel zu Java 26.1, 26.2, 26.3 und den Snapshots, feedback.minecraft.net). WebFetch war für beide Domains gesperrt (nicht auf der Allowlist), geprüft wurde deshalb über die Snippets der Websuche. Was nur im Wiki, auf Mojira oder in Fremd-Guides stand, ist rausgeflogen. Den Geysir hat der Orchestrator mit einer eigenen Suche gegengeprüft.
+
+Korrekturen:
+- 26.2 heißt "Chaos Cubed", nicht "Chaos Cubes". Monate ergänzt: 26.2 Juni 2026 (16. 6.), 26.3 September 2026 (15. 9.).
+- Babymobs: kein neuer Babymob, sondern neue Optik für die meisten Babymobs ("revamped the visuals of most baby mobs").
+- Goldener Löwenzahn: wird auf das Baby "benutzt", nicht gefüttert.
+- Namensschild: "beliebiges" Metallnugget explizit.
+- Geysir: potent sulfur über einem Magmablock **oder Lavablock**, unter 1 bis 4 Wasserquellen. Mit Magma Ausbrüche in zufälligen Abständen, mit Lava ununterbrochen (Lava seit 26.2 Snapshot 7, in Snapshot 5 nur Magma). Schleudert auch Spieler hoch ("Geysers can send players (and mobs) skywards"). Entfernt: "mehr Wasser macht die Fontäne höher" (offiziell skaliert nur die Partikelgröße mit `water_blocks`, die Höhenangaben stehen nur im Wiki).
+- "Baden in potent sulfur macht krank" ersetzt: potent sulfur unter Wasser erzeugt an der Oberfläche ein Gas, das Übelkeit (Nausea) verursacht.
+- Schwefelwürfel: nur große lassen sich mit dem Eimer fangen. Ein aufgenommener Block bestimmt die Bewegung (Eis: schnell und rutschig, Metall: langsam und kaum Sprünge statt "schwer"). Entfernt: "Aussehen ändert sich" (kein offizieller Beleg).
+- Friedlich: Zombiepferde entfernt (nur Mojira MC-307946). Ozelots (MC-1788) und Piglins (MC-186131, 26.2 Snapshot 4) bestätigt.
+- Regalpilze heißen offiziell Shelf Mushroom, deutsch jetzt "Baumpilze".
+- Abandoned camps: Karten führen zu anderen Camps und zu Bauwerken wie antiken Stätten, Minen und Wüstentempeln (Java nennt Ancient City, Trial Chambers, Mineshaft, Desert Pyramid, Jungle Pyramid). "Anwesen und Monumente" war falsch, diese Karten wurden in 26.3 nur umbenannt.
+- Kissen: "mit Shift steht man auf" entfernt (nur Fremd-Guides).
+- Strohbett: ergänzt, dass es im Nether und im End beim Schlafversuch zerstört wird.
+
+Unverändert bestätigt: Notenblock auf Kupferblock (Trompete), Schwefelhöhlen mit Quellen und Geysiren an der Oberfläche, Schwefel- und Zinnober-Blockfamilien, Disc "Bounce", dappled forest (Pappeln, rote Sträucher, Laubstreu, nahe kalten Biomen), Strohbett 3 Heuballen ergeben 4, Treppen und Stufen aus Wolle und Beton, Zuschauer benutzen Portale (MC-46421).
+
+Quellen:
+- https://www.minecraft.net/en-us/article/minecraft-java-edition-26-1
+- https://www.minecraft.net/en-us/article/minecraft-java-edition-26-2
+- https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3
+- https://feedback.minecraft.net/hc/en-us/articles/46690753273997-Minecraft-Java-Edition-26-2
+- https://feedback.minecraft.net/hc/en-us/articles/48913133328013-Minecraft-Java-Edition-26-3
+- https://www.minecraft.net/en-us/article/minecraft-26-1-snapshot-5, -7, -11
+- https://www.minecraft.net/en-us/article/minecraft-26-2-snapshot-1, -4, -5, -7
+- https://www.minecraft.net/en-us/article/minecraft-26-3-snapshot-1, -3, -7
+- https://feedback.minecraft.net/hc/en-us/articles/47424728811149-Minecraft-Java-Edition-26-3-Snapshot-4
+- https://www.minecraft.net/en-us/article/chaos-cubed-official-release-date
+- https://www.minecraft.net/en-us/article/play-chaos-cubed-today
+- https://www.minecraft.net/en-us/updates/wilderness-bound-drop
