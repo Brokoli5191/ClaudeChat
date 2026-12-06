@@ -50,3 +50,17 @@ Scope: (1) <<skip>> outside CONTINUE: nothing sent, no pair, outcome skip_outsid
 - [x] Release v0.2.1 with ClaudeChat-0.2.1.jar (run 47638373850 green on first attempt, sha256 86935606…f242db0b)
 - [x] Upgrade start 0.2.0 -> 0.2.1: clean, history.db user_version 0 -> 1, no config migration
 - [x] E2E with the released jar on a fresh Paper 26.3 server: 2x 74/74, no brokoli5191 stack frames
+
+## fix-5 (0.3.0)
+
+Scope: (1) web search: only text blocks after the last server_tool_use/web_search_tool_result, blocks joined with newline, OutputSplitter also splits mid-line at "claude:", (2) roman levels to digits (ii/iii/iv everywhere, i/v/x after an enchantment name), (3) <<skip>> neither closes nor extends the window, counts to max-turns, two skips in a row close it, (4) core prompt and persona.md v3 verbatim, config-version 3 with migration 2->3.
+
+Orchestrator decisions: text blocks at a citation boundary are concatenated as delivered (the API splits one sentence there, see the web-search doc example), all other boundaries get a newline. English enchantment names from en_us.json in the Paper 26.3 jar; German names from knowledge, unverified (de_de.json is only on resources.download.minecraft.net, not allowlisted).
+
+- [x] persona.md v3 replaced verbatim by orchestrator (sha256 32947531…caca1aa05)
+- [ ] Implementation (phase-implementer)
+- [ ] Review (phase-reviewer)
+- [ ] version=0.3.0, push session branch and main
+- [ ] Release v0.3.0 with ClaudeChat-0.3.0.jar
+- [ ] E2E with the released jar on a fresh Paper 26.3 server
+- [ ] Upgrade test 0.2.1 -> 0.3.0 on a real server
