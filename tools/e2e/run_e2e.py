@@ -363,7 +363,7 @@ def main():
     check("window: the triggered message was a normal request", len(state.snapshot()) == n0 + 1)
     # Follow-up 1: "krass" is not meant for Claude, the mock answers <<skip>>. The window stays open.
     n0 = len(state.snapshot())
-    since, lines = say(srv, "Eva", "public", "krass", settle=2.0)
+    since, lines = say(srv, "Eva", "public", "krass", settle=3.0)
     new = state.snapshot()[n0:]
     check("skip: 'krass' reached the mock in mode CONTINUE",
           len(new) == 1 and new[0]["body"]["messages"][-1]["content"].startswith("[mode: CONTINUE]"))
@@ -388,6 +388,22 @@ def main():
     mood_text = "\n".join(l for _, l in srv.after(since))
     check("mood: shows an open window, the skip counted as a turn",
           re.search(r"Offene Gesprächsfenster: [1-9]", mood_text) and re.search(r": Zug 2 von 8, noch \d+ s", mood_text), mood_text[-500:])
+    # A question typed while the (slow) "krass" request is in flight is collected and then sent as one
+    # CONTINUE request (fix-5).
+    n0 = len(state.snapshot())
+    since = srv.mark()
+    srv.cmd("claudechat simulate Eva public krass")
+    time.sleep(0.5)
+    srv.cmd("claudechat simulate Eva public und was kostet das")
+    srv.wait_for(r"Claude: nervst", since=since, timeout=15)
+    time.sleep(0.5)
+    new = state.snapshot()[n0:]
+    last = new[-1]["body"]["messages"][-1]["content"] if new else ""
+    check("in flight: 'krass' and the question made exactly two requests, the question was not lost",
+          len(new) == 2 and "[message from Eva]\nkrass" in new[0]["body"]["messages"][-1]["content"], str(len(new)))
+    check("in flight: the collected question was sent as CONTINUE and answered",
+          last.startswith("[mode: CONTINUE]") and "[message from Eva]\nund was kostet das" in last
+          and any("[AI] Claude: nervst" in l for _, l in srv.after(since)), last[:120])
     # Two skips in a row end the window.
     for i in (1, 2):
         n0 = len(state.snapshot())

@@ -120,3 +120,22 @@ Das weicht von der wörtlichen Vorgabe des Nutzers ("immer ein Zeilenumbruch") a
 - Migrationsschritt 2→3 nach dem Muster von 1→2, jetzt als gemeinsame Methode `upgrade(from, oldPrefix, newPrefix)`. Die Defaults von 0.2.x liegen unter `migration/v2/` (Kopien aus Release 0.2.1, `git show c1f777f:...`, 0.2.0 ist identisch). `migration/v1/` bleibt unverändert.
 - Eigene Entscheidung: Schritt 1→2 hat bisher den mitgelieferten Default als Ziel benutzt. Weil das jetzt der v3-Stand ist, ist das Ziel von 1→2 der v2-Default (`migration/v2/`), sonst würde die Persona von 1→2 schon die v3-Persona bekommen und 2→3 nichts mehr tun. So geht eine 0.1.3-Installation durch beide Stufen, mit zwei Sicherungen (`bak-v1`, `bak-v2`).
 - Eigene Entscheidung: Warnungen werden pro Migrationslauf entdoppelt, weil eine eigene `persona.md` sonst von beiden Stufen die gleiche Warnung bekäme.
+
+## fix-5 / Spec 3.5: Nachrichten während einer laufenden Anfrage werden gesammelt (Entscheidung des Nutzers)
+
+- Bisher wurde eine Nachricht ohne Trigger, während der Spieler schon eine Anfrage in flight hatte, still ignoriert (fix-3). Jetzt wird sie gesammelt (höchstens 3, die älteste fällt weg, keine Tippzeile, keine Systemmeldung) und nach der Anfrage als eine einzige `CONTINUE`-Anfrage gesendet, wenn das Fenster dann noch offen ist. Texte durch `\n` getrennt, im Verlauf ein User-Teil. Sonst werden sie verworfen. Nachrichten mit Triggerwort bleiben unverändert (Tippzeile).
+- Grund: Im echten Fall wurde "krass" übersprungen und die direkt danach getippte Frage ging verloren, vermutlich weil sie eintraf, während die "krass"-Anfrage noch lief.
+
+## fix-5 / Spec 3.5: Details des Sammelns (Entscheidungen des Orchestrators)
+
+- Die Sammelanfrage zählt als ein Zug gegen `max-turns`.
+- Beim Abarbeiten gelten die stillen Prüfungen wie bei jedem `CONTINUE`: gesperrt, ohne `claudechat.use`, Budget, Kapazität, kein Key. Danach wird still verworfen.
+- Verworfen wird auch bei Quit, `/claudechat reset` und Plugin-Shutdown.
+- Das Abarbeiten läuft auf dem Main-Thread dort, wo der In-flight-Platz freigegeben wird, nach Skip-Zählung und Fensterverlängerung der fertigen Anfrage. Eine gesammelte Nachricht startet nie eine zweite Anfrage parallel.
+
+## fix-5 / Spec 3.5: Umsetzung des Sammelns (eigene Entscheidungen)
+
+- Die Prüfung "Fenster offen" und die Namensprüfung laufen beim Eintreffen jeder Nachricht, beim Abarbeiten wird nur noch geprüft, ob das Fenster offen ist (die Namensprüfung der einzelnen Nachrichten ist ja schon bestanden).
+- Der Chat-Kontext (`[recent chat]`) der Sammelanfrage wird beim Abarbeiten genommen, nicht beim Eintreffen der ersten Nachricht, damit er die Antwort der gerade beendeten Anfrage enthält.
+- Das Sammeln liegt in `ChatService` (Map pro Spieler, nur der Name des letzten Absenders wird gemerkt), nicht in `ConversationWindows`. `/claudechat reset` und Quit rufen `ChatService.endConversation`, das Fenster und gesammelte Nachrichten zusammen verwirft.
+- E2E: Der Mock antwortet auf "krass" mit 1,5 s Verzögerung, damit die Frage dazwischen in flight gesammelt wird.

@@ -1715,4 +1715,120 @@ class ChatServiceTest {
         settle();
         assertTrue(api.requests.isEmpty());
     }
+
+    // ---- follow-ups collected while a request is in flight (fix-5, spec 3.5) ---------------
+
+    /** Opens Max's window, then holds a CONTINUE request ("krass"). Returns its future. */
+    private CompletableFuture<ApiResult> holdFirstContinue() throws Exception {
+        openWindow(max);
+        CompletableFuture<ApiResult> held = api.willHold();
+        say(max, "krass");
+        awaitUntil(() -> api.requests.size() == 2);
+        return held;
+    }
+
+    @Test
+    void followUpsDuringInFlightAreCollectedInOrderAndSentAsOneContinue() throws Exception {
+        start();
+        CompletableFuture<ApiResult> held = holdFirstContinue();
+        say(max, "eins");
+        say(max, "zwei");
+        host.runMainTasks();
+        assertEquals(2, api.requests.size(), "no second request in parallel");
+        assertTrue(host.toPlayers.isEmpty() && greyNotices(max).isEmpty(), "no typing line, no notice");
+        api.willReturn(reply("ok beides"));
+        held.complete(reply("na gut"));
+        settle();
+        assertEquals(3, api.requests.size());
+        String turn = api.requests.get(2).userTurn();
+        assertTrue(turn.startsWith("[mode: CONTINUE]"), turn);
+        assertTrue(turn.endsWith("[message from Max]\neins\nzwei"), turn);
+        assertEquals(List.of("hi", "na gut", "ok beides"), publicLines());
+    }
+
+    @Test
+    void atMostThreeAreCollectedAndTheOldestIsDropped() throws Exception {
+        start();
+        CompletableFuture<ApiResult> held = holdFirstContinue();
+        for (String t : List.of("a", "b", "c", "d")) say(max, t);
+        host.runMainTasks();
+        api.willReturn(reply("jo"));
+        held.complete(reply("na gut"));
+        settle();
+        assertTrue(api.requests.get(2).userTurn().endsWith("[message from Max]\nb\nc\nd"));
+    }
+
+    @Test
+    void collectedFollowUpsAreDiscardedWhenTheWindowClosedMeanwhile() throws Exception {
+        start();
+        CompletableFuture<ApiResult> held = holdFirstContinue();
+        say(max, "eins");
+        host.runMainTasks();
+        clock.now = clock.now.plusSeconds(120); // window timed out while the request ran
+        held.complete(reply("<<skip>>")); // a skip does not extend it
+        settle();
+        assertEquals(2, api.requests.size(), "nothing was sent");
+        assertFalse(windows.isOpen(max));
+    }
+
+    @Test
+    void collectedFollowUpsAreDiscardedOnQuitAndReset() throws Exception {
+        start();
+        CompletableFuture<ApiResult> held = holdFirstContinue();
+        say(max, "eins");
+        host.runMainTasks();
+        chat.playerQuit(max);
+        windows.open(max); // a fresh window must not bring the old messages back
+        held.complete(reply("na gut"));
+        settle();
+        assertEquals(2, api.requests.size());
+    }
+
+    @Test
+    void theRealCaseASkippedKrassDoesNotLoseTheQuestionTypedDuringIt() throws Exception {
+        start();
+        CompletableFuture<ApiResult> held = holdFirstContinue();
+        say(max, "wie lange dauert das");
+        host.runMainTasks();
+        api.willReturn(reply("zehn minuten"));
+        held.complete(reply("<<skip>>"));
+        settle();
+        assertEquals(3, api.requests.size());
+        String turn = api.requests.get(2).userTurn();
+        assertTrue(turn.startsWith("[mode: CONTINUE]"), turn);
+        assertTrue(turn.endsWith("[message from Max]\nwie lange dauert das"), turn);
+        assertEquals(List.of("hi", "zehn minuten"), publicLines());
+        assertEquals(List.of("ANSWER/ok", "CONTINUE/skip", "CONTINUE/ok"), logRows());
+    }
+
+    @Test
+    void theCombinedBatchIsStoredAsOneUserPartAndCountsAsOneTurn() throws Exception {
+        start();
+        CompletableFuture<ApiResult> held = holdFirstContinue();
+        say(max, "eins");
+        say(max, "zwei");
+        host.runMainTasks();
+        api.willReturn(reply("ok beides"));
+        held.complete(reply("<<skip>>"));
+        settle();
+        assertEquals(
+                List.of(new ChatTurn("claude hallo", "hi"), new ChatTurn("eins\nzwei", "ok beides")),
+                history(max));
+        // krass (skip) + batch = 2 turns
+        assertEquals(2, windows.snapshot().get(0).turns());
+    }
+
+    @Test
+    void aTriggeredMessageDuringInFlightIsNotCollectedAndStillGetsTheTypingLine() throws Exception {
+        start();
+        CompletableFuture<ApiResult> held = holdFirstContinue();
+        say(max, "claude noch was");
+        host.runMainTasks();
+        host.runMainTasks();
+        held.complete(reply("na gut"));
+        settle();
+        assertEquals(2, api.requests.size(), "the triggered message was not turned into a request");
+        assertFalse(publicLines().stream().filter(l -> !l.equals("hi") && !l.equals("na gut")).toList().isEmpty(),
+                "typing line shown");
+    }
 }

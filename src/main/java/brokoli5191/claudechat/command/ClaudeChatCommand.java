@@ -342,7 +342,7 @@ public final class ClaudeChatCommand {
 
     private void resetPlayer(CommandSender sender, UUID id, String what) {
         mood.reset(id);
-        chat.windows().close(id);
+        chat.endConversation(id);
         memory.deleteHistory(id)
                 .thenAccept(n -> send(sender, what + " wurde gelöscht (" + n + " Einträge)."));
     }

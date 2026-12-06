@@ -4,6 +4,7 @@
 Records every request (headers and JSON body) and answers by simple rules on the last user turn.
 Never talks to the real API and needs no key. Standard library only.
 """
+import time
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -92,7 +93,10 @@ def make_handler(state):
             if "BREAKROLE" in text:
                 answer = "als KI kann ich dir dabei leider nicht helfen"
             elif "[mode: CONTINUE]" in text and any(w in text.rsplit("[message from", 1)[-1] for w in ("komm dc", "krass")):
-                # A follow-up that is not meant for Claude.
+                # A follow-up that is not meant for Claude. "krass" answers slowly, so that a
+                # message typed meanwhile is still collected while the request is in flight.
+                if "krass" in text.rsplit("[message from", 1)[-1]:
+                    time.sleep(1.5)
                 answer = "<<skip>>"
             elif "[mode: DERAIL" in text:
                 answer = "hast du das neue video gesehen"

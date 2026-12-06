@@ -81,6 +81,13 @@ public final class ChatService {
     private int pendingApi;
     /** Players that already got a "still typing" line for their current in-flight request. */
     private final java.util.Set<UUID> typingShown = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Untriggered follow-ups that arrived while the player's request was in flight (spec 3.5). */
+    private final java.util.Map<UUID, Pending> pending = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** At most this many follow-ups are kept per player, the oldest is dropped first. */
+    static final int MAX_PENDING = 3;
+
+    private record Pending(String playerName, List<String> texts) {}
 
     /** Where the service gets its reloadable data from. Every supplier is read per request. */
     public record Sources(
@@ -158,7 +165,13 @@ public final class ChatService {
 
     /** The player left: the conversation window ends. Safe to call from any thread. */
     public void playerQuit(UUID player) {
+        endConversation(player);
+    }
+
+    /** Closes the window and drops collected follow-ups (quit, {@code /claudechat reset}). */
+    public void endConversation(UUID player) {
         windows.close(player);
+        pending.remove(player);
     }
 
     public ConversationWindows windows() {
@@ -245,8 +258,57 @@ public final class ChatService {
             if (released.compareAndSet(false, true)) {
                 typingShown.remove(id);
                 limits.endRequest(id);
+                flushPending(id);
             }
         };
+    }
+
+    /**
+     * The in-flight slot was just freed: runs the follow-ups collected meanwhile as one CONTINUE
+     * request, if the window is still open (spec 3.5). On the main thread, after the outcome of the
+     * finished request was applied. Otherwise they are discarded.
+     */
+    private void flushPending(UUID id) {
+        if (!pending.containsKey(id)) return;
+        if (closed) {
+            pending.remove(id);
+            return;
+        }
+        if (host.isPrimaryThread()) {
+            flushOnMain(id);
+            return;
+        }
+        try {
+            host.runMain(() -> flushOnMain(id));
+        } catch (RuntimeException e) {
+            pending.remove(id);
+        }
+    }
+
+    private void flushOnMain(UUID id) {
+        Pending batch = pending.remove(id);
+        if (batch == null || closed || batch.texts().isEmpty()) return;
+        if (!windows.isOpen(id)) return;
+        ClaudeRequest request =
+                new ClaudeRequest(id, batch.playerName(), String.join("\n", batch.texts()), Channel.PUBLIC);
+        if (!limits.beginRequest(id)) {
+            // Cannot happen on the main thread right after a release; keep the messages for the next one.
+            pending.put(id, batch);
+            return;
+        }
+        startFollowUp(id, request, context.snapshot());
+    }
+
+    private void collect(ClaudeRequest request) {
+        pending.compute(
+                request.playerId(),
+                (id, old) -> {
+                    java.util.ArrayList<String> texts = new java.util.ArrayList<>();
+                    if (old != null) texts.addAll(old.texts());
+                    texts.add(request.text());
+                    while (texts.size() > MAX_PENDING) texts.remove(0);
+                    return new Pending(request.playerName(), List.copyOf(texts));
+                });
     }
 
     /**
@@ -264,7 +326,16 @@ public final class ChatService {
             windows.close(id);
             return;
         }
-        if (!limits.beginRequest(id)) return;
+        if (!limits.beginRequest(id)) {
+            // A request of this player is in flight: keep the message for after it (spec 3.5).
+            collect(request);
+            return;
+        }
+        startFollowUp(id, request, chat);
+    }
+
+    /** Main thread only. The in-flight slot of the player is already taken. */
+    private void startFollowUp(UUID id, ClaudeRequest request, List<String> chat) {
         Runnable release = releaseOnce(id);
         try {
             if (memory.isBlocked(id)
@@ -473,6 +544,7 @@ public final class ChatService {
      */
     public void shutdown(java.time.Duration wait) {
         closed = true;
+        pending.clear();
         long deadline = System.nanoTime() + Math.max(0L, wait.toNanos());
         synchronized (pendingLock) {
             while (pendingApi > 0) {

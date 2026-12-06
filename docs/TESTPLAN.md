@@ -158,3 +158,6 @@ Automatisch geprüft: `AnthropicClientTest` (Websuche-Antworten, Textblöcke), `
 - [ ] Update einer echten 0.1.3-Installation: beide Stufen in einem Start, beide Sicherungen (`bak-v1`, `bak-v2`) vorhanden, eine eigene `persona.md` erzeugt genau eine Warnung.
 - [ ] Zweiter Start danach: keine Migrationsmeldung, keine Datei ändert sich.
 - [ ] Die neue Persona (`persona.md`) klingt im Chat wie gewünscht, und der neue Kernprompt verbietet Namensansprache und Ankündigen der Suche: Claude spricht Spieler nicht mit Namen an und sagt nie, dass er sucht.
+- [ ] Gespräch: "claude erklär mir das nether portal", dann schnell hintereinander "krass" und eine Frage ohne "claude" (während Claude noch tippt bzw. die Anfrage läuft): Es erscheint keine Tippzeile, und Claude beantwortet die Frage nach "krass". Bei zwei bis drei schnellen Nachrichten kommt eine einzige Antwort auf alle.
+- [ ] Mehr als drei schnelle Nachrichten ohne "claude" während einer laufenden Anfrage: nur die letzten drei werden beantwortet.
+- [ ] Spieler verlässt den Server oder `/claudechat reset` während einer laufenden Anfrage mit gesammelten Nachrichten: danach kommt keine Antwort auf die gesammelten Nachrichten.
