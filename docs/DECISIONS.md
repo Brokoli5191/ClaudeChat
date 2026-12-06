@@ -210,3 +210,9 @@ Quellen:
 - https://www.minecraft.net/en-us/article/chaos-cubed-official-release-date
 - https://www.minecraft.net/en-us/article/play-chaos-cubed-today
 - https://www.minecraft.net/en-us/updates/wilderness-bound-drop
+
+## fix-6: Web-Edits auf `main` (Entscheidung des Orchestrators)
+
+- Beim Release-Push war `main` nicht mehr auf 0.3.0 (2835d5a): drei Web-Edits des Nutzers vom 6. 12. 2026, 18:01 bis 18:33 Wiener Zeit (10b25e6 und 853ebf4 an `persona.md`, 0adfec9 an `redirects.txt`). Sie liegen zeitlich vor dem fix-6-Auftrag (19:08 Wiener Zeit).
+- `persona.md`: Der fix-6-Auftrag verlangt, die Persona wörtlich durch v4 zu ersetzen. Der spätere, ausdrückliche Auftrag gilt, der Merge-Konflikt ist zugunsten von v4 gelöst. Die Web-Edits bleiben in der Git-History (853ebf4) und sind nicht im Release: "clownst herum", "der wichtigste Spieler", Namensansprache "nur wenn sinnvoll" (widerspricht auch "Don't address players by name." im Kernprompt v4), Insider bis auf _Sanax entfernt, Beispiele "was wo finden?" und "bau selber", die beiden `<<skip>>`-Beispiele entfernt.
+- `redirects.txt`: Die entfernte Zeile "ich bin nd die hotline | frag {alias}" kollidiert mit nichts und ist übernommen. Die Migration 3→4 ersetzt eine unveränderte `redirects.txt` von 0.3.0 nach der allgemeinen Regel durch die neue, eine geänderte bleibt mit Warnung.
