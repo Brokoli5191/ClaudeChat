@@ -74,3 +74,5 @@ Scope: (1) skips never close the window, only timeout (60 s since Claude's last 
 Orchestrator decisions: Sonnet 5.5 rejects `thinking: {type: "disabled"}` with a 400 (claude-api skill, model-migration.md -> Migrating to Claude Sonnet 5.5, breaking change 1). The client sends `{type: "between_tools"}` for claude-sonnet-5-5 (the model's thinking-off setting, effort high or below, Sonnet 5.5 only) and `disabled` for every other model; the existing runtime fallback to adaptive stays. Prices checked against the same guide: $2/$10, 5-min cache write $2.50, cache read $0.10; web search $10 per 1000. `web_search_20250305` stays available on Sonnet 5.5.
 
 - [x] persona.md v4 replaced verbatim by orchestrator, with the item 9 changes (sha256 c7a1c7ce…155798e0), no " / " left in persona or core prompt
+- [ ] knowledge.md default: fact-check of the 26.1-26.3 draft against minecraft.net / feedback.minecraft.net (research agent running)
+- [ ] Implementation items 1-5, 7, 8 (phase-implementer running)
