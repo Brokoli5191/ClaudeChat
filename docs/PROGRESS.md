@@ -58,7 +58,8 @@ Scope: (1) web search: only text blocks after the last server_tool_use/web_searc
 Orchestrator decisions: text blocks at a citation boundary are concatenated as delivered (the API splits one sentence there, see the web-search doc example), all other boundaries get a newline. English enchantment names from en_us.json in the Paper 26.3 jar; German names from knowledge, unverified (de_de.json is only on resources.download.minecraft.net, not allowlisted).
 
 - [x] persona.md v3 replaced verbatim by orchestrator (sha256 32947531…caca1aa05)
-- [ ] Implementation (phase-implementer)
+- [x] Implementation items 1-4 (phase-implementer): 97515fc, 357 tests, E2E 77/77, 41 English enchantment names from en_us.json, German list unverified
+- [ ] Item 5 (user decision after a question): collect up to 3 untriggered follow-ups while a request is in flight, run them as one CONTINUE if the window is still open
 - [ ] Review (phase-reviewer)
 - [ ] version=0.3.0, push session branch and main
 - [ ] Release v0.3.0 with ClaudeChat-0.3.0.jar
