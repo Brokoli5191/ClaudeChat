@@ -59,9 +59,9 @@ Orchestrator decisions: text blocks at a citation boundary are concatenated as d
 
 - [x] persona.md v3 replaced verbatim by orchestrator (sha256 32947531…caca1aa05)
 - [x] Implementation items 1-4 (phase-implementer): 97515fc, 357 tests, E2E 77/77, 41 English enchantment names from en_us.json, German list unverified
-- [ ] Item 5 (user decision after a question): collect up to 3 untriggered follow-ups while a request is in flight, run them as one CONTINUE if the window is still open
-- [ ] Review (phase-reviewer)
-- [ ] version=0.3.0, push session branch and main
+- [x] Item 5 (user decision after a question): collect up to 3 untriggered follow-ups while a request is in flight, run them as one CONTINUE if the window is still open. 638e143, 364 tests, E2E 79/79
+- [x] Review (phase-reviewer): PASS, 364 tests, E2E 79/79, migration run on real 0.2.1 and 0.1.3 configs, 4 mutations caught. Nits: enchantment names that are common words ("Power I think" -> "Power 1 think"), German names unverified (Vorstoss, Durchbruch, Windstoss), stale "cannot happen" comment in flushOnMain, a batch kept behind a triggered request is sent after that answer
+- [x] version=0.3.0, push session branch and main
 - [ ] Release v0.3.0 with ClaudeChat-0.3.0.jar
 - [ ] E2E with the released jar on a fresh Paper 26.3 server
 - [ ] Upgrade test 0.2.1 -> 0.3.0 on a real server
