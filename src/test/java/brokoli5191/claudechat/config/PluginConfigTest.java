@@ -24,7 +24,7 @@ class PluginConfigTest {
     void bundledDefaultsMatchSpec() throws Exception {
         var y = bundled();
         PluginConfig c = PluginConfig.from(y, y);
-        assertEquals("claude-haiku-5-5", c.model());
+        assertEquals("claude-sonnet-5-5", c.model());
         assertEquals(1024, c.maxTokens());
         assertEquals("https://api.anthropic.com", c.api().baseUrl());
         assertEquals("low", c.api().effort());

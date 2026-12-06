@@ -10,6 +10,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # The first line carries a speaker prefix on purpose: the plugin must strip it.
+NOTE = "[note] Your last reply repeated an earlier message. Say it differently."
 ANSWER = "claude: auf höhe 15 im nether\nnervst"
 
 
@@ -17,6 +18,17 @@ class MockState:
     def __init__(self):
         self.lock = threading.Lock()
         self.requests = []  # dicts: {"headers": {...}, "body": {...}}
+        self.answers = 0  # plain answers given so far, see next_answer()
+
+    def next_answer(self):
+        """The first plain answer is ANSWER verbatim, later ones differ, so that the plugin's
+        repetition guard (it retries when a reply repeats an earlier line) stays out of the way."""
+        with self.lock:
+            n = self.answers
+            self.answers += 1
+        if n == 0:
+            return ANSWER
+        return "claude: auf höhe 15 im nether %d\nnervst %d" % (n, n)
 
     def snapshot(self):
         with self.lock:
@@ -73,7 +85,7 @@ def make_handler(state):
                 # answer in a second text block with the speaker prefix the model sometimes adds.
                 self._send(200, {
                     "id": "msg_mock", "type": "message", "role": "assistant",
-                    "model": body.get("model", "claude-haiku-5-5"),
+                    "model": body.get("model", "claude-sonnet-5-5"),
                     "content": [
                         {"type": "text", "text": "ich schau kurz nach welche version aktuell die neueste ist."},
                         {"type": "server_tool_use", "id": "srvtoolu_mock", "name": "web_search",
@@ -100,15 +112,18 @@ def make_handler(state):
                 answer = "<<skip>>"
             elif "[mode: DERAIL" in text:
                 answer = "hast du das neue video gesehen"
+            elif "REPEATME" in text.rsplit("[message from", 1)[-1]:
+                # Always the same line, unless the plugin's repetition note ends the user turn.
+                answer = "diesmal anders" if text.rstrip().endswith(NOTE) else "immer dasselbe"
             else:
-                answer = ANSWER
+                answer = state.next_answer()
             self._send(
                 200,
                 {
                     "id": "msg_mock",
                     "type": "message",
                     "role": "assistant",
-                    "model": body.get("model", "claude-haiku-5-5"),
+                    "model": body.get("model", "claude-sonnet-5-5"),
                     "content": [{"type": "text", "text": answer}],
                     "stop_reason": "end_turn",
                     "stop_sequence": None,

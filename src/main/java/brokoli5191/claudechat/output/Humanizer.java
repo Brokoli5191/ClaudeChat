@@ -20,6 +20,12 @@ public final class Humanizer {
     /** Typos only in lines of at least this many words (spec 4). */
     static final int MIN_TYPO_WORDS = 4;
 
+    /** A line that ends in lol, xd or haha (any case) after other text, with optional punctuation. */
+    private static final Pattern TRAILING_LOL =
+            Pattern.compile(
+                    "^(.*\\S)\\s+(?:lol|xd|haha)[\\p{P}\\p{S}]*$",
+                    Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
     private static final Pattern TOKEN = Pattern.compile("\\S+");
     private static final Map<Character, String> NEIGHBORS = buildNeighbors();
 
@@ -36,9 +42,28 @@ public final class Humanizer {
         this.onlineNames = onlineNames;
     }
 
+    /** A line of model output: all steps. */
     public String humanize(String line) {
+        return humanize(line, true);
+    }
+
+    /**
+     * A line from a local pool (refusals, redirects, typing lines): supplied content, so the
+     * trailing "lol" stays. Everything else as for {@link #humanize(String)}.
+     */
+    public String humanizePool(String line) {
+        return humanize(line, false);
+    }
+
+    private String humanize(String line, boolean modelOutput) {
         if (!cfg.enabled() || line == null || line.isEmpty()) return line;
-        String s = RomanLevels.convert(line);
+        String s = line;
+        // Only rolled for a line that has the token, so other lines draw no random number.
+        Matcher lol = TRAILING_LOL.matcher(s);
+        if (modelOutput && lol.matches() && random.nextDouble() < cfg.stripTrailingLolChance()) {
+            s = lol.group(1);
+        }
+        s = RomanLevels.convert(s);
         if (random.nextDouble() < cfg.lowercaseChance() && !isShout(s)) {
             s = s.toLowerCase(Locale.ROOT);
         }

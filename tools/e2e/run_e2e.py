@@ -269,8 +269,8 @@ def main():
         r = reqs[0]
         b = r["body"]
         h = r["headers"]
-        check("body: model claude-haiku-5-5", b.get("model") == "claude-haiku-5-5", str(b.get("model")))
-        check("body: thinking disabled", b.get("thinking") == {"type": "disabled"}, str(b.get("thinking")))
+        check("body: model claude-sonnet-5-5", b.get("model") == "claude-sonnet-5-5", str(b.get("model")))
+        check("body: thinking between_tools", b.get("thinking") == {"type": "between_tools"}, str(b.get("thinking")))
         check("body: output_config.effort low", b.get("output_config") == {"effort": "low"}, str(b.get("output_config")))
         check("body: no temperature/top_p/top_k", not any(k in b for k in ("temperature", "top_p", "top_k")))
         check("body: max_tokens 1024", b.get("max_tokens") == 1024)
@@ -404,7 +404,7 @@ def main():
     check("in flight: the collected question was sent as CONTINUE and answered",
           last.startswith("[mode: CONTINUE]") and "[message from Eva]\nund was kostet das" in last
           and any("[AI] Claude: nervst" in l for _, l in srv.after(since)), last[:120])
-    # Two skips in a row end the window.
+    # Skips never end the window (fix-6): two in a row, and the window is still open.
     for i in (1, 2):
         n0 = len(state.snapshot())
         since, lines = say(srv, "Eva", "public", "komm dc", settle=2.0)
@@ -413,8 +413,9 @@ def main():
               len(new) == 1 and new[0]["body"]["messages"][-1]["content"].startswith("[mode: CONTINUE]"))
     n0 = len(state.snapshot())
     since, lines = say(srv, "Eva", "public", "und noch was", settle=1.5)
-    check("two skips in a row end the window: the next untriggered message is no request",
-          len(state.snapshot()) == n0 and not any("[AI] Claude:" in l for _, l in lines))
+    new = state.snapshot()[n0:]
+    check("two skips in a row keep the window open: the next untriggered message is a CONTINUE request",
+          len(new) == 1 and new[0]["body"]["messages"][-1]["content"].startswith("[mode: CONTINUE]"), str(len(new)))
     # Web search shaped reply: only the text after the tool blocks reaches the chat.
     since, lines = say(srv, "Eva", "public", "claude WEBSEARCH welche version ist aktuell", expect=r"26\.3 ist die neueste", settle=0.5)
     chat = [l for _, l in lines if "[AI] Claude: " in l]
@@ -428,11 +429,25 @@ def main():
     since, lines = say(srv, "Tom", "public", "und was meinst du", settle=1.5)
     check("another player's untriggered message is not a request",
           len(state.snapshot()) == n1 and n1 == n0 + 1 and not any("[AI] Claude:" in l for _, l in lines))
-    # Eva names another online player: the message is ignored and the window ends.
+    # Eva names another online player: an ordinary CONTINUE request now, the model decides (fix-6).
+    n2 = len(state.snapshot())
     since, lines = say(srv, "Eva", "public", "tom schau mal", settle=1.5)
-    since, lines2 = say(srv, "Eva", "public", "und wie lange dauert das", settle=1.5)
-    check("naming another online player ends the window and is no request",
-          len(state.snapshot()) == n1 and not any("[AI] Claude:" in l for _, l in lines + lines2))
+    new = state.snapshot()[n2:]
+    check("naming another online player is a normal CONTINUE request and keeps the window open",
+          len(new) == 1 and new[0]["body"]["messages"][-1]["content"].startswith("[mode: CONTINUE]")
+          and "[message from Eva]\ntom schau mal" in new[0]["body"]["messages"][-1]["content"], str(len(new)))
+
+    # ---- repetition guard: the same line twice makes one retry with the note ---------------------
+    say(srv, "Anna", "public", "claude REPEATME eins", expect=r"Claude: immer dasselbe", settle=1.0)
+    n3 = len(state.snapshot())
+    since, lines = say(srv, "Max", "public", "claude REPEATME zwei", expect=r"Claude: diesmal anders", settle=1.0)
+    new = state.snapshot()[n3:]
+    shown = [l for _, l in lines if "[AI] Claude: " in l]
+    check("repeat guard: a public line said to another player makes exactly one retry with the note last",
+          len(new) == 2 and not new[0]["body"]["messages"][-1]["content"].endswith("Say it differently.")
+          and new[1]["body"]["messages"][-1]["content"] == new[0]["body"]["messages"][-1]["content"] + "\n" + mock_anthropic.NOTE,
+          str(len(new)))
+    check("repeat guard: only the new line reached the chat", len(shown) == 1 and shown[0].endswith("diesmal anders"), str(shown))
 
     # ---- failures ------------------------------------------------------------------------------
     _, lines = say(srv, "Max", "private", "claude FAIL529", expect=r"ausgelastet", settle=0.3)

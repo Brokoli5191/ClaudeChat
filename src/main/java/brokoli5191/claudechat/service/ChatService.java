@@ -13,6 +13,7 @@ import brokoli5191.claudechat.format.ChatTemplate;
 import brokoli5191.claudechat.format.ReplyFormatter;
 import brokoli5191.claudechat.listener.ChatTrigger;
 import brokoli5191.claudechat.model.Channel;
+import brokoli5191.claudechat.model.ChatTurn;
 import brokoli5191.claudechat.model.ClaudeRequest;
 import brokoli5191.claudechat.model.UsageRecord;
 import brokoli5191.claudechat.output.Humanizer;
@@ -73,6 +74,8 @@ public final class ChatService {
     private final LimitService limits;
     private final UsageService usage;
     private final DiagnosticsService diagnostics;
+    /** What Claude said lately, for the repetition guard (spec 6.4). */
+    private final RecentLines recent = new RecentLines();
     private Output output;
     /** Set by {@link #shutdown}: no more requests, no replies, nothing scheduled on the main thread. */
     private volatile boolean closed;
@@ -88,6 +91,13 @@ public final class ChatService {
     static final int MAX_PENDING = 3;
 
     private record Pending(String playerName, List<String> texts) {}
+
+    /** The prompt of one API call, kept for the retry of the repetition guard. */
+    private record Prompt(String system, List<ChatTurn> history, String userTurn) {}
+
+    /** Line added as the last line of the user turn when a reply repeated an earlier message. */
+    static final String REPEAT_NOTE =
+            "[note] Your last reply repeated an earlier message. Say it differently.";
 
     /** Where the service gets its reloadable data from. Every supplier is read per request. */
     public record Sources(
@@ -172,6 +182,7 @@ public final class ChatService {
     public void endConversation(UUID player) {
         windows.close(player);
         pending.remove(player);
+        recent.clear(player);
     }
 
     public ConversationWindows windows() {
@@ -314,18 +325,14 @@ public final class ChatService {
     /**
      * Main thread only. An untriggered message inside the player's conversation window (mode
      * CONTINUE, spec 3.5). There is no cooldown, no mood roll and no player-visible notice of any
-     * kind: whatever turns the message away (name of another player, request in flight, blocked,
-     * no permission, budget, no key, no free slot) leaves it silently ignored.
+     * kind: whatever turns the message away (request in flight, blocked, no permission, budget,
+     * no key, no free slot) leaves it silently ignored. A message that names another player is a
+     * normal request, the model decides via {@code <<skip>>} (spec 3.5).
      */
     private void followUpOnMain(ClaudeRequest request, List<String> chat) {
         if (closed) return;
         UUID id = request.playerId();
         if (!windows.isOpen(id)) return;
-        if (NameMention.mentionsOther(request.text(), request.playerName(), host.onlineNames())) {
-            // Said to somebody else: the conversation with Claude is over, the message is no request.
-            windows.close(id);
-            return;
-        }
         if (!limits.beginRequest(id)) {
             // A request of this player is in flight: keep the message for after it (spec 3.5).
             collect(request);
@@ -472,16 +479,22 @@ public final class ChatService {
             Runnable release,
             Runnable releasePermit,
             long[] started) {
+        Prompt[] prompt = {null};
         memory.history(request.playerId())
                 .thenCompose(
                         history -> {
                             started[0] = System.nanoTime();
                             String system = systemPrompt.get();
+                            prompt[0] =
+                                    new Prompt(
+                                            system,
+                                            PromptBuilder.fitHistory(system, history, userTurn),
+                                            userTurn);
                             return client.send(
                                     new AnthropicClient.Request(
                                             request.playerId(),
                                             system,
-                                            PromptBuilder.fitHistory(system, history, userTurn),
+                                            prompt[0].history(),
                                             userTurn));
                         })
                 .whenComplete(
@@ -512,7 +525,15 @@ public final class ChatService {
                                     host.runMain(
                                             () ->
                                                     complete(
-                                                            request, decision, saved, result, error, booked, release));
+                                                            request,
+                                                            decision,
+                                                            saved,
+                                                            result,
+                                                            error,
+                                                            booked,
+                                                            release,
+                                                            prompt[0],
+                                                            null));
                                 } catch (RuntimeException e) {
                                     // Plugin disabled meanwhile: nothing left to send.
                                     release.run();
@@ -605,9 +626,11 @@ public final class ChatService {
             ApiResult result,
             Throwable error,
             double cost,
-            Runnable release) {
+            Runnable release,
+            Prompt prompt,
+            String original) {
         try {
-            completeInner(request, decision, saved, result, error, cost, release);
+            completeInner(request, decision, saved, result, error, cost, release, prompt, original);
         } catch (RuntimeException e) {
             release.run();
             throw e;
@@ -621,13 +644,22 @@ public final class ChatService {
             ApiResult result,
             Throwable error,
             double cost,
-            Runnable release) {
+            Runnable release,
+            Prompt prompt,
+            String original) {
+        // original != null: this is the answer to the repetition retry (spec 6.4), the text is
+        // the first reply, which is sent when the retry gives nothing usable.
+        boolean cont = decision.mode() == Mode.CONTINUE;
         if (error != null || result == null) {
             diagnostics.error("unexpected failure: " + error);
             log.warning("API request failed unexpectedly: " + error);
+            logRequest(request, decision.mode(), "error_unexpected", UsageRecord.EMPTY, 0.0);
+            if (original != null) {
+                sendOriginal(request, original, cont, release);
+                return;
+            }
             // No answer from the model: the mood state goes back to before the roll.
             mood.restore(request.playerId(), saved);
-            logRequest(request, decision.mode(), "error_unexpected", UsageRecord.EMPTY, 0.0);
             if (decision.mode() != Mode.CONTINUE) {
                 systemMessage(request, config.get().messages().error());
             }
@@ -639,12 +671,10 @@ public final class ChatService {
                 // Control tags go first, before anything else looks at the text (spec 3.2).
                 ControlTags.Parsed parsed = ControlTags.parse(ok.text());
                 String text = parsed.text();
-                boolean cont = decision.mode() == Mode.CONTINUE;
                 if (cont && parsed.skip() && !ok.localRefusal()) {
                     // Nothing is sent and no pair is stored, but the call was paid for (spec 3.5).
                     logRequest(request, Mode.CONTINUE, "skip", ok.usage(), cost);
                     diagnostics.skip();
-                    windows.skip(request.playerId());
                     release.run();
                     return;
                 }
@@ -662,6 +692,22 @@ public final class ChatService {
                 }
                 boolean refuse = ok.localRefusal();
                 String outcome = refuse ? "api_refusal" : "ok";
+                if (original != null && (refuse || text.isBlank())) {
+                    // The retry gave nothing usable: the first reply goes out.
+                    logRequest(request, decision.mode(), outcome, ok.usage(), cost);
+                    sendOriginal(request, original, cont, release);
+                    return;
+                }
+                if (original == null
+                        && !refuse
+                        && prompt != null
+                        && !output().roleBreak().matches(text)
+                        && recent.repeats(request.playerId(), output().splitter().split(text))) {
+                    // Repeated an earlier line: ask once more with a note (spec 6.4).
+                    logRequest(request, decision.mode(), "repeat", ok.usage(), cost);
+                    retryRepeat(request, decision, saved, release, prompt, text);
+                    return;
+                }
                 if (!refuse && output().roleBreak().matches(text)) {
                     diagnostics.roleBreak();
                     log.fine("Role break in reply, request " + ok.requestId() + ". Replaced.");
@@ -682,7 +728,7 @@ public final class ChatService {
                         windowAction(request, cont));
             }
             case ApiResult.Failure f -> {
-                mood.restore(request.playerId(), saved);
+                if (original == null) mood.restore(request.playerId(), saved);
                 diagnostics.error(f.kind() + " (" + f.detail() + ")");
                 log.warning(
                         "API call failed: "
@@ -697,12 +743,90 @@ public final class ChatService {
                         "error_" + f.kind().name().toLowerCase(Locale.ROOT),
                         UsageRecord.EMPTY,
                         0.0);
+                if (original != null) {
+                    sendOriginal(request, original, cont, release);
+                    return;
+                }
                 // A follow-up nobody asked for gets no error message (spec 3.5).
                 if (decision.mode() != Mode.CONTINUE) {
                     systemMessage(request, playerMessage(f.kind()));
                 }
                 release.run();
             }
+        }
+    }
+
+    /** Main thread. Sends the first reply of a repetition retry that gave nothing usable. */
+    private void sendOriginal(ClaudeRequest request, String original, boolean cont, Runnable release) {
+        if (cont) mood.consumeFlag(request.playerId());
+        reply(request, original, true, release, false, true, windowAction(request, cont));
+    }
+
+    /**
+     * Main thread. The repetition guard (spec 6.4): asks once more inside the same in-flight slot,
+     * with the note as the last line of the user turn. No second concurrency permit, no cooldown,
+     * no typing line, no extra turn. The cost is booked on the calling thread like the first one;
+     * the answer is handled by {@link #complete} with {@code original} set.
+     */
+    private void retryRepeat(
+            ClaudeRequest request,
+            MoodService.Decision decision,
+            MoodService.Checkpoint saved,
+            Runnable release,
+            Prompt prompt,
+            String original) {
+        if (closed) {
+            release.run();
+            return;
+        }
+        String turn = prompt.userTurn() + "\n" + REPEAT_NOTE;
+        beginApi();
+        try {
+            client.send(
+                            new AnthropicClient.Request(
+                                    request.playerId(),
+                                    prompt.system(),
+                                    PromptBuilder.fitHistory(prompt.system(), prompt.history(), turn),
+                                    turn))
+                    .whenComplete(
+                            (result, error) -> {
+                                try {
+                                    double cost = 0.0;
+                                    if (result instanceof ApiResult.Success ok) {
+                                        try {
+                                            cost = usage.record(ok.usage());
+                                        } catch (RuntimeException e) {
+                                            log.warning("Could not book the usage: " + e);
+                                        }
+                                    }
+                                    double booked = cost;
+                                    if (closed) {
+                                        release.run();
+                                        return;
+                                    }
+                                    try {
+                                        host.runMain(
+                                                () ->
+                                                        complete(
+                                                                request,
+                                                                decision,
+                                                                saved,
+                                                                result,
+                                                                error,
+                                                                booked,
+                                                                release,
+                                                                prompt,
+                                                                original));
+                                    } catch (RuntimeException e) {
+                                        release.run();
+                                    }
+                                } finally {
+                                    endApi();
+                                }
+                            });
+        } catch (RuntimeException e) {
+            endApi();
+            sendOriginal(request, original, decision.mode() == Mode.CONTINUE, release);
         }
     }
 
@@ -792,8 +916,15 @@ public final class ChatService {
             if (onDone != null) onDone.run();
             return;
         }
+        // Typing lines (droppable) may never be sent, they are not remembered.
+        if (!droppable) {
+            recent.record(request.playerId(), request.channel() == Channel.PUBLIC, lines);
+        }
         if (request.channel() == Channel.PRIVATE) echoWhisper(request, out);
-        lines = lines.stream().map(out.humanizer()::humanize).toList();
+        lines =
+                lines.stream()
+                        .map(fromModel ? out.humanizer()::humanize : out.humanizer()::humanizePool)
+                        .toList();
         Runnable done = onDone;
         if (onSent != null && !lines.isEmpty()) {
             done =

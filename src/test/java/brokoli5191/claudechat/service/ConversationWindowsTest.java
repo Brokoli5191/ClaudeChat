@@ -108,10 +108,10 @@ class ConversationWindowsTest {
 
     @Test
     void aSkipKeepsTheDeadlineAndCountsAsATurn() {
+        // A skip is "beginContinue and nothing else": no extend, no close.
         w.open(P);
         clock.now = clock.now.plusSeconds(30);
         assertTrue(w.beginContinue(P));
-        w.skip(P);
         assertTrue(w.isOpen(P));
         assertEquals(30, w.snapshot().get(0).secondsLeft(), "timer not extended");
         assertEquals(1, w.snapshot().get(0).turns());
@@ -120,33 +120,14 @@ class ConversationWindowsTest {
     }
 
     @Test
-    void skipsUseUpMaxTurns() {
-        cfg = new PluginConfig.Conversation(60, 2);
+    void manySkipsInARowKeepTheWindowOpenUntilMaxTurns() {
+        cfg = new PluginConfig.Conversation(60, 4);
         w.open(P);
+        for (int i = 0; i < 3; i++) {
+            assertTrue(w.beginContinue(P));
+            assertTrue(w.isOpen(P), "skip " + (i + 1));
+        }
         assertTrue(w.beginContinue(P));
-        w.skip(P);
-        assertTrue(w.beginContinue(P));
-        w.extend(P); // an answer: no second skip in a row, but the turns are used up
-        assertFalse(w.isOpen(P));
-    }
-
-    @Test
-    void twoSkipsInARowCloseAnAnswerInBetweenResets() {
-        cfg = new PluginConfig.Conversation(60, 10);
-        w.open(P);
-        assertTrue(w.beginContinue(P));
-        w.skip(P);
-        assertTrue(w.beginContinue(P));
-        w.skip(P);
-        assertFalse(w.isOpen(P));
-
-        w.open(P);
-        assertTrue(w.beginContinue(P));
-        w.skip(P);
-        assertTrue(w.beginContinue(P));
-        w.extend(P);
-        assertTrue(w.beginContinue(P));
-        w.skip(P);
-        assertTrue(w.isOpen(P));
+        assertFalse(w.isOpen(P), "max-turns used up by skips");
     }
 }

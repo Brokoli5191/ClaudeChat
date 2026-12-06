@@ -157,4 +157,51 @@ class OutputSplitterTest {
         assertEquals(List.of("a", "b"), new OutputSplitter(3, 100).split("a claude: claude: b"));
         assertEquals(List.of("hi"), new OutputSplitter(3, 100).split("[AI] claude: hi"));
     }
+
+    // ---- " / " is a line break (fix-6, spec 2.1) ----
+
+    @Test
+    void spacedSlashSplitsLikeANewline() {
+        OutputSplitter two = new OutputSplitter(2, 100);
+        assertEquals(
+                List.of(
+                        "du meinst wohl das gelbe und ich hab das falsch gesagt",
+                        "dann geht das mit dem block direkt unter"),
+                two.split(
+                        "du meinst wohl das gelbe und ich hab das falsch gesagt / dann geht das mit dem block direkt unter"));
+    }
+
+    @Test
+    void threePartsAreCutToMaxLines() {
+        assertEquals(List.of("a", "b"), new OutputSplitter(2, 100).split("a / b / c"));
+        assertEquals(List.of("a", "b", "c"), new OutputSplitter(3, 100).split("a / b / c"));
+    }
+
+    @Test
+    void slashesWithoutWhitespaceOnBothSidesStay() {
+        OutputSplitter two = new OutputSplitter(2, 100);
+        assertEquals(List.of("1/2"), two.split("1/2"));
+        assertEquals(List.of("und/oder"), two.split("und/oder"));
+        assertEquals(List.of("a /b"), two.split("a /b"));
+        assertEquals(List.of("a/ b"), two.split("a/ b"));
+    }
+
+    @Test
+    void slashBreakAcceptsSeveralBlanksAndDropsEmptyParts() {
+        OutputSplitter two = new OutputSplitter(2, 100);
+        assertEquals(List.of("a", "b"), two.split("a \t /   b"));
+        assertEquals(List.of("a"), two.split("a / "));
+        assertEquals(List.of("a", "b"), two.split(" / a / b"));
+    }
+
+    @Test
+    void partsOfASlashBreakGetPrefixStripping() {
+        assertEquals(List.of("a", "b"), new OutputSplitter(2, 100).split("a / claude: b"));
+        assertEquals(List.of("a", "b"), new OutputSplitter(2, 100).split("claude: a / \"b\""));
+    }
+
+    @Test
+    void poolLinesKeepTheirSlashes() {
+        assertEquals(List.of("bin afk / eig nd"), splitter.splitPool("bin afk / eig nd"));
+    }
 }

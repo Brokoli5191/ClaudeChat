@@ -16,6 +16,9 @@ public final class OutputSplitter {
     private static final Pattern COMMA_NOT_DECIMAL = Pattern.compile("(?<![0-9]),|,(?![0-9])");
     private static final Pattern MULTI_SPACE = Pattern.compile("\\s{2,}");
 
+    /** A slash with horizontal whitespace on both sides acts like a line break (spec 2.1). */
+    private static final Pattern SLASH_BREAK = Pattern.compile("\\h+/\\h+");
+
     private static final Pattern MID_PREFIX =
             Pattern.compile("(?<![\\p{L}\\p{N}_])claude:", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
@@ -38,10 +41,12 @@ public final class OutputSplitter {
     public List<String> split(String raw) {
         List<String> lines = new ArrayList<>();
         if (raw == null) return lines;
-        for (String l : raw.split("\\R")) {
-            for (String piece : splitAtMidLinePrefix(stripPrefixes(l))) {
-                String t = stripPrefixes(piece);
-                if (!t.isEmpty()) lines.add(t);
+        for (String rawLine : raw.split("\\R")) {
+            for (String l : SLASH_BREAK.split(rawLine)) {
+                for (String piece : splitAtMidLinePrefix(stripPrefixes(l))) {
+                    String t = stripPrefixes(piece);
+                    if (!t.isEmpty()) lines.add(t);
+                }
             }
         }
 

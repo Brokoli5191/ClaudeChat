@@ -12,18 +12,17 @@ import java.util.function.Supplier;
 /**
  * Per-player conversation windows of the public channel (spec 3.5). After Claude replied publicly
  * to a player, that player's untriggered messages count as requests (mode CONTINUE) for
- * {@code window-seconds}, counted from the moment the last line of the reply was sent. Thread-safe:
+ * {@code window-seconds}, counted from the moment the last line of the reply was sent. The window ends
+ * only by that timeout or by {@code max-turns}; a {@code <<skip>>} neither extends nor closes it
+ * (it just stays counted as a turn by {@link #beginContinue}). Thread-safe:
  * {@link #isOpen} is a lock-free map lookup and may be called on the async chat thread.
  */
 public final class ConversationWindows {
 
     private static final int PRUNE_THRESHOLD = 64;
 
-    /** This many skips in a row end the conversation. */
-    static final int MAX_CONSECUTIVE_SKIPS = 2;
-
     /** Immutable, replaced as a whole. */
-    private record Window(long expiresAtMillis, int turns, int skips) {}
+    private record Window(long expiresAtMillis, int turns) {}
 
     /** One open window for {@code /claudechat mood} and {@code /claudechat debug}. */
     public record State(UUID player, int turns, int maxTurns, long secondsLeft) {}
@@ -59,7 +58,7 @@ public final class ConversationWindows {
         PluginConfig.Conversation c = config.get();
         if (!enabled(c)) return;
         long now = clock.millis();
-        windows.put(player, new Window(now + c.windowSeconds() * 1000L, 0, 0));
+        windows.put(player, new Window(now + c.windowSeconds() * 1000L, 0));
         if (windows.size() > PRUNE_THRESHOLD) {
             windows.values().removeIf(w -> now >= w.expiresAtMillis());
         }
@@ -71,7 +70,7 @@ public final class ConversationWindows {
      */
     public boolean beginContinue(UUID player) {
         if (!isOpen(player)) return false;
-        windows.computeIfPresent(player, (id, w) -> new Window(w.expiresAtMillis(), w.turns() + 1, w.skips()));
+        windows.computeIfPresent(player, (id, w) -> new Window(w.expiresAtMillis(), w.turns() + 1));
         return true;
     }
 
@@ -91,21 +90,7 @@ public final class ConversationWindows {
                 (id, w) ->
                         w.turns() >= c.maxTurns()
                                 ? null
-                                : new Window(now + c.windowSeconds() * 1000L, w.turns(), 0));
-    }
-
-    /**
-     * A CONTINUE message was answered with {@code <<skip>>}: the deadline stays as it is and the
-     * turn stays counted (by {@link #beginContinue}). The second skip in a row closes the window;
-     * {@link #extend} (a real reply) resets the count.
-     */
-    public void skip(UUID player) {
-        windows.computeIfPresent(
-                player,
-                (id, w) ->
-                        w.skips() + 1 >= MAX_CONSECUTIVE_SKIPS
-                                ? null
-                                : new Window(w.expiresAtMillis(), w.turns(), w.skips() + 1));
+                                : new Window(now + c.windowSeconds() * 1000L, w.turns()));
     }
 
     public void close(UUID player) {

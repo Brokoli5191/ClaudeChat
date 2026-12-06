@@ -139,3 +139,40 @@ Das weicht von der wörtlichen Vorgabe des Nutzers ("immer ein Zeilenumbruch") a
 - Der Chat-Kontext (`[recent chat]`) der Sammelanfrage wird beim Abarbeiten genommen, nicht beim Eintreffen der ersten Nachricht, damit er die Antwort der gerade beendeten Anfrage enthält.
 - Das Sammeln liegt in `ChatService` (Map pro Spieler, nur der Name des letzten Absenders wird gemerkt), nicht in `ConversationWindows`. `/claudechat reset` und Quit rufen `ChatService.endConversation`, das Fenster und gesammelte Nachrichten zusammen verwirft.
 - E2E: Der Mock antwortet auf "krass" mit 1,5 s Verzögerung, damit die Frage dazwischen in flight gesammelt wird.
+
+## fix-6 / Spec 3.5: Skips schließen das Fenster nie, Namensregel entfällt (Entscheidung des Orchestrators)
+
+- Das Fenster endet nur durch Timeout (`window-seconds`, gemessen ab Claudes letzter gesendeter Antwort, unverändert) oder `max-turns`. Die Regel "zwei Skips in Folge schließen es" (fix-5) ist weg, ebenso der Skip-Zähler in `ConversationWindows`.
+- Nach dem Wortlaut des Nutzers ("nur durch Timeout oder max-turns") entfällt auch die Namensprüfung (fix-3): Eine Nachricht ohne Trigger, die den Namen eines anderen Online-Spielers enthält, ist eine normale `CONTINUE`-Anfrage, das Modell entscheidet über `<<skip>>` (der neue Kernprompt sagt: an andere gerichtet überspringen, im Zweifel antworten). `NameMention` und `NameMentionTest` sind gelöscht, nichts anderes benutzte sie.
+- Unverändert: Ein Skip verlängert das Fenster nicht und zählt als Zug gegen `max-turns`. Quit, `/claudechat reset` und Plugin-Shutdown verwerfen Fenster und gesammelten Stapel (Aufräumen, keine Gesprächslogik). `/claudechat mood` und `debug` zeigten nie eine Skip-Serie, dort war nichts zu ändern.
+
+## fix-6 / Spec 4: Schluss-lol im Humanizer (Entscheidung des Orchestrators, Umsetzung eigene Entscheidung)
+
+- Regeln des Orchestrators: nur `lol`, `xd`, `haha` (ohne Beachtung der Groß- und Kleinschreibung), nur als letztes durch Leerraum getrenntes Wort, Satzzeichen dahinter fallen mit weg, Leerraum davor wird getrimmt, eine Zeile nur aus dem Wort bleibt, eine Würfelung pro Zeile mit dem Wort (mit dem einspeisbaren `Random`), vor den übrigen Schritten, nur Modellausgabe, `humanize.enabled` gilt.
+- Eigene Entscheidung: "Satzzeichen" sind alle Unicode-Zeichen der Klassen `\p{P}` und `\p{S}` direkt hinter dem Wort. Gewürfelt wird nur bei Zeilen, in denen das Wort steht, andere Zeilen ziehen keine zusätzliche Zufallszahl.
+- Eigene Entscheidung: Poolzeilen gehen durch `Humanizer.humanizePool`, das nur diesen einen Schritt auslässt. Sonst würde der Humanizer (der nach Spec 4 auch Poolzeilen bearbeitet) mitgelieferten Inhalt wie "lol nein" oder künftige Zeilen mit Schluss-lol verändern.
+- Neuer Schlüssel `humanize.strip-trailing-lol-chance` (0.8), das fünfte Feld von `PluginConfig.Humanize`.
+
+## fix-6 / Spec 6.4: Wiederholungsschutz (Entscheidung des Orchestrators, Umsetzung eigene Entscheidung)
+
+- Vorgaben des Orchestrators: zeilenweiser Vergleich nach `OutputSplitter` samt `max-lines`, vor dem Humanizer, normalisiert (klein, Satzzeichen weg, Leerraum zusammengezogen); Quellen: die letzten 8 Zeilen an diesen Spieler und die letzten 8 öffentlichen Zeilen; Wiederholung höchstens einmal, Note-Zeile als eigene letzte Zeile des User-Turns; gilt für jede Modellantwort außer Skip und Pool; derselbe In-flight-Platz ohne zweiten Permit, Cooldown, Tippzeile oder Zug; beide Kosten erfasst, erster Request mit `repeat` im Log; scheitert die Wiederholung, geht die Originalantwort raus; Verlauf ohne Note; Laune nur für die gesendete Antwort.
+- Eigene Entscheidung: `RecentLines` ist synchronisiert (jede Methode), weil es billig ist und keine Annahme über den Thread braucht. Nicht persistent, ein Neustart beginnt leer. Pro Spieler wird bei Quit und Reset gelöscht, die öffentlichen 8 bleiben.
+- Eigene Entscheidung: Gemerkt werden die Zeilen beim Einreihen der Antwort (nach dem Offline-Check bei Whispers), nicht gemerkt werden verwerfbare Tippzeilen. Poolzeilen werden in der Form gemerkt, in der sie gesendet werden (`splitPool`).
+- Eigene Entscheidung: Rollenbrüche (Ersatz durch eine Poolzeile) werden nicht auf Wiederholung geprüft. Ein Retry-Ergebnis läuft sonst durch den normalen Pfad (Skip, `skip_outside_continue`, Rollenbruch, Refusal); nur "API-Fehler, leer, Refusal/blank" ergibt die Originalantwort, mit dem Fehler-Ergebnis im Log. Der Retry hält keinen globalen Permit (der erste wurde schon freigegeben), `beginApi()` deckt ihn aber für den Shutdown ab. Wegen der Kommateilung des `OutputSplitter` bei `max-lines: 2` wird auch ein einzelnes Satzstück ("jo") als Wiederholung erkannt.
+- Der Request-Log-Wert `repeat` steht in README und Spec.
+
+## fix-6 / Spec 7: Modell Sonnet 5.5 und Thinking (Entscheidung des Orchestrators)
+
+- Default `claude-sonnet-5-5`, Preise 2.0 / 10.0 / 0.10 / 2.50 / 10.0 pro 1000 Suchen. Ein auskommentierter Block für `claude-haiku-5-5` (0.10 / 0.50 / 0.01 / 0.125 / 10.0) steht in der `config.yml`.
+- Sonnet 5.5 lehnt `thinking: {"type": "disabled"}` mit 400 ab. Gesendet wird `{"type": "between_tools"}` bei der exakten ID `claude-sonnet-5-5` (auch mit Suffix, das so beginnt), sonst `disabled`. Der Laufzeit-Fallback auf `adaptive` (400 mit thinking/effort/output_config) bleibt für beide. Effort bleibt `low`, die Websuche `web_search_20250305`.
+- Eigene Entscheidung: Im Kommentarblock stehen die Haiku-Zeilen als `# model: ...` (mit Leerzeichen), weil Bukkits YAML-Writer beim Speichern nach `#` ein Leerzeichen einfügt. Nur so ist der Block nach der Migration byteweise derselbe wie bei einer frischen Installation.
+- E2E: Der Body-Check erwartet jetzt `claude-sonnet-5-5` und `between_tools`, der Mock antwortet standardmäßig mit dieser Modell-ID.
+
+## fix-6 / Spec 11: Migration auf config-version 4 (Entscheidung des Nutzers, Details des Orchestrators)
+
+- Schritt 2→3 zielt jetzt auf `migration/v3/` (Kopie von Release 0.3.0, Commit 2835d5a), Schritt 3→4 auf den mitgelieferten Default. So geht jede ältere Installation durch jeden Schritt mit eigener Sicherung.
+- `model` und die fünf Preise werden als Einheit behandelt (Orchestrator): Nur wenn `model` noch `claude-haiku-5-5` ist **und** alle Preise numerisch den v3-Defaults entsprechen, gibt es beide neu. Sonst bleiben alle sechs Werte, auch einzelne, die für sich dem alten Default entsprächen. Das Log sagt es.
+- `system-prompt` und `persona.md` werden immer ersetzt (Wunsch des Nutzers). Sicherungen: `config.yml.bak-v3` (normale Schrittsicherung) und `persona.md.bak-v3`. Ist `persona.md.bak-v3` schon belegt, heißt die Sicherung `persona.md.bak-v3.2` usw. (eigene Entscheidung, damit nie eine Sicherung überschrieben wird).
+- Eigene Entscheidung: Eine Warnung "eigene `persona.md` behalten" aus Schritt 1→2 oder 2→3 derselben Migration wird verworfen, wenn Schritt 3→4 die Datei ersetzt, weil sie dann falsch wäre.
+- `knowledge.md`: war leer (v3-Default) → neuer Default. Sonst Block anhängen (Leerzeile davor, Zeilenumbruch am Ende), außer es gibt schon die Zeile `## Neuere Versionen` (getrimmt). Eigene Entscheidung: Ist der mitgelieferte Default selbst leer, ändert sich nichts; besteht die eigene Datei nur aus Leerraum, wird sie so behandelt wie jede eigene Datei (der Block steht dann allein).
+- Der Kommentarblock mit Haiku bleibt erhalten (Test), die Preise-Reihenfolge und andere Kommentare auch.

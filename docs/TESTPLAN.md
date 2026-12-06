@@ -125,12 +125,12 @@ Nicht durchgeführt. Die aktuelle mineflayer-Version (4.39.0, Stand September 20
 
 ## Fix 3 (0.2.0): natürlicherer Claude
 
-Automatisch geprüft: `ChatServiceTest` (Gesprächsfenster, REFUSE mit Folgeanfrage, Skip), `ConversationWindowsTest`, `NameMentionTest`, `OutputSplitterTest`, `HumanizerTest`, `ShutdownBudgetTest`, `PluginConfigTest` (Defaults, entfernte Schlüssel, Systemprompt gegen die Golden-Datei) und `tools/e2e/run_e2e.py`. Offen sind die Punkte mit echtem Client und echtem Key.
+Automatisch geprüft: `ChatServiceTest` (Gesprächsfenster, REFUSE mit Folgeanfrage, Skip), `ConversationWindowsTest`, `OutputSplitterTest`, `HumanizerTest`, `ShutdownBudgetTest`, `PluginConfigTest` (Defaults, entfernte Schlüssel, Systemprompt gegen die Golden-Datei) und `tools/e2e/run_e2e.py`. Offen sind die Punkte mit echtem Client und echtem Key.
 
 - [ ] Die Antworten haben kein doppeltes Präfix mehr: nie "[AI] Claude: claude: ...", nie ein Pfeil, Anführungszeichen oder "antwort:" am Zeilenanfang.
 - [ ] Claude schreibt meist eine Zeile, nie mehr als zwei. Tippfehler sind selten (rund 4 % der Zeilen mit mindestens vier Wörtern), nie in kurzen Zeilen.
 - [ ] Gespräch: "claude wie geht's" und danach, ohne "claude", "und bei dir?": Claude antwortet. Wenige Sekunden später noch eine Nachricht: Claude antwortet wieder. Nach 60 s ohne Nachricht ist das Fenster zu: eine Nachricht ohne "claude" bekommt keine Antwort.
-- [ ] Im Fenster schreibt der Spieler an jemand anderen ("Max komm mal"): Claude bleibt still und das Fenster ist danach zu. "Maxi" (wenn ein Max online ist) beendet es nicht. Auch wenn ein Spieler mit "_" im Namen erwähnt wird, wird er erkannt.
+- [ ] (ab 0.4.0 ersetzt, siehe Fix 6) Im Fenster schreibt der Spieler an jemand anderen ("Max komm mal"): kein automatisches Schließen mehr, das Modell entscheidet per Skip.
 - [ ] Im Fenster eine Nachricht, die nicht an Claude geht ("komm dc"): Claude bleibt meistens still (Skip). Es erscheint nie ein `<<skip>>` im Chat.
 - [ ] Ein `<<skip>>` in einer normalen Antwort (ANSWER/DERAIL) erscheint nie im Chat und erzeugt auch keine Systemmeldung. `/claudechat debug` zeigt `skip_outside_continue` unter den letzten Fehlern.
 - [ ] Nach 8 Antworten im Fenster ist es zu. Eine neue Nachricht mit "claude" startet es wieder.
@@ -153,7 +153,7 @@ Automatisch geprüft: `AnthropicClientTest` (Websuche-Antworten, Textblöcke), `
 - [ ] "claude welche verzauberung gibt mehr drops" bzw. eine Frage, die "fortune" nahelegt: Claude schreibt "fortune 3", nie "fortune iii".
 - [ ] UNGEPRÜFT: Die deutschen Verzauberungsnamen in `EnchantmentNames.GERMAN_UNVERIFIED` stammen aus dem Gedächtnis (`de_de.json` war nicht erreichbar). In einem deutschen Client die Namen im Amboss/Zauberbuch ansehen und mit der Liste vergleichen (besonders "Vorstoß" für Lunge, "Schusssicher", "Nemesis der Gliederfüßer", "Schnelles Schleichen"). Abweichungen in der Liste korrigieren.
 - [ ] Gespräch: "claude erklär mir das nether portal", dann "krass": Claude bleibt still, das Fenster bleibt offen. Danach direkt eine Frage ohne "claude": Claude antwortet.
-- [ ] Zwei Reaktionen in Folge ("krass", "lol") ohne Antwort dazwischen: Das Fenster ist zu, die nächste Nachricht ohne "claude" bekommt keine Antwort.
+- [ ] (ab 0.4.0 ersetzt, siehe Fix 6) Zwei Reaktionen in Folge schließen das Fenster nicht mehr.
 - [ ] Update einer echten 0.2.1-Installation: Jar tauschen, Server starten. Im Log steht einmal "Upgraded config.yml from version 2 to 3", `config.yml.bak-v2` liegt daneben, `config-version: 3`, `system-prompt` ist der neue Text, ein eigenes `chat-format.public` bleibt. Eine unveränderte `persona.md` ist ersetzt, eine geänderte bleibt mit Warnung.
 - [ ] Update einer echten 0.1.3-Installation: beide Stufen in einem Start, beide Sicherungen (`bak-v1`, `bak-v2`) vorhanden, eine eigene `persona.md` erzeugt genau eine Warnung.
 - [ ] Zweiter Start danach: keine Migrationsmeldung, keine Datei ändert sich.
@@ -161,3 +161,23 @@ Automatisch geprüft: `AnthropicClientTest` (Websuche-Antworten, Textblöcke), `
 - [ ] Gespräch: "claude erklär mir das nether portal", dann schnell hintereinander "krass" und eine Frage ohne "claude" (während Claude noch tippt bzw. die Anfrage läuft): Es erscheint keine Tippzeile, und Claude beantwortet die Frage nach "krass". Bei zwei bis drei schnellen Nachrichten kommt eine einzige Antwort auf alle.
 - [ ] Mehr als drei schnelle Nachrichten ohne "claude" während einer laufenden Anfrage: nur die letzten drei werden beantwortet.
 - [ ] Spieler verlässt den Server oder `/claudechat reset` während einer laufenden Anfrage mit gesammelten Nachrichten: danach kommt keine Antwort auf die gesammelten Nachrichten.
+
+## Fix 6 (0.4.0): Skips, lol, Wiederholungsschutz, Sonnet 5.5, Migration
+
+Automatisch geprüft: `ChatServiceTest` (Skips schließen nie, Name eines anderen Spielers, Wiederholungsschutz), `RecentLinesTest`, `ConversationWindowsTest`, `HumanizerTest` (Schluss-lol), `OutputSplitterTest` (` / `), `AnthropicClientTest` (thinking `between_tools` bei Sonnet 5.5, `disabled` sonst, Fallback, thinking-Block nach der Suche), `ConfigMigrationTest` (Schritt 3→4, alle Ketten), `PluginConfigTest` (Defaults, Kernprompt-Golden) und `tools/e2e/run_e2e.py`. Offen sind die Punkte mit echtem Client und echtem Key.
+
+- [ ] Echter Key mit `claude-sonnet-5-5`: eine normale Anfrage wird beantwortet, im Log steht keine Warnung "API rejected thinking/effort settings" (also akzeptiert die API `thinking: {"type": "between_tools"}`).
+- [ ] Mit dem auskommentierten Haiku-Block (Modell und Preise aus der `config.yml` aktiviert) und `/claudechat reload`: Anfragen laufen mit `claude-haiku-5-5`, `/claudechat status` zeigt das Modell, `/claudechat usage` rechnet mit den Haiku-Preisen.
+- [ ] Gespräch: "claude erklär mir das nether portal", danach drei bis vier Reaktionen oder Nachrichten an andere Spieler hintereinander ("krass", "lol", "ok"), dann eine Frage ohne "claude": Das Fenster ist noch offen, Claude beantwortet die Frage. Erst nach 60 s seit Claudes letzter Antwort oder nach 8 Zügen ist es zu.
+- [ ] Im Fenster schreibt der Spieler an jemand anderen ("Max komm mal", Max ist online): Claude bleibt meistens still, das Fenster bleibt offen. Fragt der Spieler im selben Satz auch Claude etwas, antwortet Claude (im Zweifel antworten).
+- [ ] Eine echte Frage mitten im Gespräch ohne "claude" ("und wie viele augen brauch ich für ein portal") wird beantwortet, nicht übersprungen.
+- [ ] Rund vier von fünf Antworten, die auf "lol", "xd" oder "haha" enden, kommen ohne dieses Wort im Chat an. Steht nur "lol" da, bleibt die Zeile.
+- [ ] Zweimal hintereinander dieselbe Frage stellen: Claude antwortet nicht zweimal mit demselben Satz (Log der Anfragen zeigt eine `repeat`-Zeile, danach die zweite Antwort; im `/claudechat usage` zählen beide Anfragen).
+- [ ] Zwei Spieler stellen Claude dieselbe Frage kurz nacheinander: die zweite Antwort wiederholt die erste nicht wörtlich.
+- [ ] Eine Frage zu neuem Spielinhalt (Version 26.1 bis 26.3, siehe `knowledge.md`) wird richtig beantwortet oder Claude sagt, dass er es nicht weiß, statt etwas zu erfinden. Bei "such mal ..." läuft die Websuche.
+- [ ] Antworten, die das Modell mit ` / ` trennt, erscheinen als zwei Chatzeilen (nie ein Schrägstrich mit Leerzeichen in der Mitte einer Zeile). "und/oder" und "1/2" bleiben heil.
+- [ ] Update einer echten 0.3.0-Installation (Jar tauschen, Server starten): Im Log steht einmal "Upgraded config.yml from version 3 to 4", `config.yml.bak-v3` liegt daneben, `config-version: 4`, Modell `claude-sonnet-5-5` samt Sonnet-Preisen (wenn Modell und Preise vorher die Haiku-Defaults waren), neuer Kernprompt, ein eigenes `chat-format.public` bleibt, der Haiku-Kommentarblock steht in der Datei.
+- [ ] Dabei: eine geänderte `persona.md` ist ersetzt, die alte Fassung liegt als `persona.md.bak-v3` daneben und das Log nennt beide Sicherungen. Ein geänderter `system-prompt` steht nur noch in `config.yml.bak-v3`.
+- [ ] Dabei: Mit eigenem Modell oder eigenen Preisen bleiben beide, und das Log sagt es.
+- [ ] Dabei: `knowledge.md` enthält danach den Block "## Neuere Versionen" genau einmal (leere Datei: nur der Block, eigene Datei: eigener Text, Leerzeile, Block). Ein zweiter Start ändert nichts.
+- [ ] Update einer echten 0.1.3- und einer 0.2.1-Installation: alle Stufen in einem Start, `bak-v1`/`bak-v2`/`bak-v3` vorhanden (bei 0.2.1 ohne `bak-v1`).

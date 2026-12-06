@@ -73,11 +73,14 @@ Beim ersten Start mit der neuen Version aktualisiert das Plugin die Dateien in `
 
 Pro Tag sind standardmäßig 3 USD erlaubt (`limits.daily-budget-usd`, Reset um Mitternacht in `Europe/Vienna`). Ist das Budget aufgebraucht, antwortet Claude nicht mehr, und online-Admins bekommen einmal eine Meldung. Die Preise stehen in `config.yml` unter `pricing:`. Fehlt dort einer, sperrt das Plugin alle Anfragen.
 
+Standardmodell ist `claude-sonnet-5-5` (2 USD Eingabe und 10 USD Ausgabe pro Million Token, Preise in `pricing:`). Eine günstigere Alternative ist `claude-haiku-5-5` (0,10 und 0,50 USD): In der `config.yml` steht direkt unter `model:` ein auskommentierter Block mit Modell und Preisen, der zum Aktivieren die `model:`-Zeile und den `pricing:`-Block ersetzt. Das Plugin schaltet Thinking aus (`between_tools` bei Sonnet 5.5, `disabled` bei allen anderen Modellen), `effort` bleibt `low`.
+Hat eine Antwort einen früheren Satz wörtlich wiederholt, fragt das Plugin einmal erneut an. Das kostet dann eine zweite Anfrage.
+
 Die Websuche kostet extra (10 USD pro 1000 Suchen) und lässt sich mit `web-search.enabled: false` abschalten.
 
 ## Daten
 
-Der private Verlauf (letzte 10 Paare pro Spieler), die Sperrliste und das Request-Log liegen in `plugins/ClaudeChat/history.db` (SQLite). Das Request-Log enthält pro Anfrage Zeit, Spieler, Kanal, Modus, Text, Token, Kosten und das Ergebnis (`outcome`: `ok`, `local`, `api_refusal`, `role_break` oder `error_<Art>`). Es wird nach 30 Tagen gekürzt. Spielernachrichten gehen unverändert an die API.
+Der private Verlauf (letzte 10 Paare pro Spieler), die Sperrliste und das Request-Log liegen in `plugins/ClaudeChat/history.db` (SQLite). Das Request-Log enthält pro Anfrage Zeit, Spieler, Kanal, Modus, Text, Token, Kosten und das Ergebnis (`outcome`: `ok`, `local`, `api_refusal`, `role_break`, `repeat` (die Antwort wiederholte eine frühere, es folgte eine zweite Anfrage) oder `error_<Art>`). Es wird nach 30 Tagen gekürzt. Spielernachrichten gehen unverändert an die API.
 
 ## Bauen
 

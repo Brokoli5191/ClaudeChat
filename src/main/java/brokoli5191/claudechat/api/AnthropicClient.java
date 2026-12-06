@@ -304,7 +304,7 @@ public final class AnthropicClient implements ApiClient {
         body.add("messages", messages);
 
         JsonObject thinking = new JsonObject();
-        thinking.addProperty("type", adaptive ? "adaptive" : "disabled");
+        thinking.addProperty("type", adaptive ? "adaptive" : thinkingOff(s.model()));
         body.add("thinking", thinking);
         JsonObject outputConfig = new JsonObject();
         outputConfig.addProperty("effort", s.effort());
@@ -324,6 +324,15 @@ public final class AnthropicClient implements ApiClient {
             body.add("tools", tools);
         }
         return body;
+    }
+
+    /**
+     * The "thinking off" setting of the model: Claude Sonnet 5.5 rejects {@code disabled} and has
+     * {@code between_tools} instead (accepted by no other model), every other model takes {@code
+     * disabled} (spec 7).
+     */
+    static String thinkingOff(String model) {
+        return model != null && model.startsWith("claude-sonnet-5-5") ? "between_tools" : "disabled";
     }
 
     private static JsonObject message(String role, String text) {

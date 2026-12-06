@@ -13,7 +13,7 @@ class HumanizerTest {
 
     private static Humanizer make(double lower, double period, double typo, long seed, List<String> online) {
         return new Humanizer(
-                new PluginConfig.Humanize(true, lower, period, typo), new Random(seed), () -> online);
+                new PluginConfig.Humanize(true, lower, period, typo, 0.0), new Random(seed), () -> online);
     }
 
     @Test
@@ -36,7 +36,7 @@ class HumanizerTest {
     void disabledChangesNothing() {
         Humanizer h =
                 new Humanizer(
-                        new PluginConfig.Humanize(false, 1.0, 1.0, 1.0), new Random(1), List::of);
+                        new PluginConfig.Humanize(false, 1.0, 1.0, 1.0, 1.0), new Random(1), List::of);
         assertEquals("Hallo Welt.", h.humanize("Hallo Welt."));
     }
 
@@ -144,7 +144,7 @@ class HumanizerTest {
     void typoRateFollowsTheChanceWithASeededRandom() {
         java.util.random.RandomGenerator rng = new Random(2026);
         Humanizer h =
-                new Humanizer(new PluginConfig.Humanize(true, 0.0, 0.0, 0.04), (Random) rng, () -> List.of());
+                new Humanizer(new PluginConfig.Humanize(true, 0.0, 0.0, 0.04, 0.0), (Random) rng, () -> List.of());
         String line = "das ist wirklich komisch gerade";
         int n = 50_000;
         int typos = 0;
@@ -202,5 +202,87 @@ class HumanizerTest {
     void romanLevelsAreConvertedBeforeLowercasingAndEvenWithoutLowercasing() {
         Humanizer keep = make(0.0, 0.0, 0.0, 1, List.of());
         assertEquals("Fortune 3 ist gut", keep.humanize("Fortune III ist gut"));
+    }
+
+    // ---- trailing lol / xd / haha (fix-6) ----
+
+    private static Humanizer lol(double chance, Random random) {
+        return new Humanizer(
+                new PluginConfig.Humanize(true, 0.0, 0.0, 0.0, chance), random, () -> List.of());
+    }
+
+    @Test
+    void trailingLolIsStrippedWithChanceOne() {
+        Humanizer h = lol(1.0, new Random(1));
+        assertEquals("x", h.humanize("x lol"));
+        assertEquals("x", h.humanize("x LOL!"));
+        assertEquals("das ist krass", h.humanize("das ist krass XD"));
+        assertEquals("ja", h.humanize("ja Lol"));
+        assertEquals("ja", h.humanize("ja haha..."));
+        assertEquals("ja", h.humanize("ja   xd?!"));
+    }
+
+    @Test
+    void trailingLolStaysWithChanceZero() {
+        Humanizer h = lol(0.0, new Random(1));
+        assertEquals("x lol", h.humanize("x lol"));
+        assertEquals("x LOL!", h.humanize("x LOL!"));
+    }
+
+    @Test
+    void aLineOfOnlyTheTokenStaysUnchanged() {
+        Humanizer h = lol(1.0, new Random(1));
+        assertEquals("lol", h.humanize("lol"));
+        assertEquals("XD!", h.humanize("XD!"));
+        assertEquals("haha", h.humanize("haha"));
+    }
+
+    @Test
+    void otherWordsAndMiddlePositionsAreUntouched() {
+        Humanizer h = lol(1.0, new Random(1));
+        assertEquals("x lolz", h.humanize("x lolz"));
+        assertEquals("haha das war gut", h.humanize("haha das war gut"));
+        assertEquals("ja haha und dann", h.humanize("ja haha und dann"));
+        assertEquals("a xdd", h.humanize("a xdd"));
+    }
+
+    @Test
+    void trailingLolRollIsDeterministicWithTheInjectedRandom() {
+        // Random(0).nextDouble() is about 0.73: chance 0.8 strips, chance 0.5 keeps.
+        assertEquals("x", lol(0.8, new Random(0)).humanize("x lol"));
+        assertEquals("x lol", lol(0.5, new Random(0)).humanize("x lol"));
+    }
+
+    @Test
+    void trailingLolRateFollowsTheChance() {
+        Humanizer h = lol(0.8, new Random(7));
+        int n = 20_000;
+        int stripped = 0;
+        for (int i = 0; i < n; i++) if (h.humanize("ja lol").equals("ja")) stripped++;
+        assertEquals(0.8, stripped / (double) n, 0.02);
+    }
+
+    @Test
+    void trailingLolIsKeptWhenTheHumanizerIsDisabled() {
+        Humanizer h =
+                new Humanizer(
+                        new PluginConfig.Humanize(false, 1.0, 1.0, 1.0, 1.0), new Random(1), List::of);
+        assertEquals("x lol", h.humanize("x lol"));
+    }
+
+    @Test
+    void poolLinesKeepTheirTrailingLol() {
+        Humanizer h = lol(1.0, new Random(1));
+        assertEquals("ja lol", h.humanizePool("ja lol"));
+        assertEquals("ja", h.humanize("ja lol"));
+    }
+
+    @Test
+    void linesWithoutTheTokenDrawNoRandomNumberForIt() {
+        Random a = new Random(5);
+        Random b = new Random(5);
+        lol(1.0, a).humanize("ganz normal");
+        b.nextDouble(); // the lowercase roll, the only one this line draws
+        assertEquals(b.nextDouble(), a.nextDouble());
     }
 }

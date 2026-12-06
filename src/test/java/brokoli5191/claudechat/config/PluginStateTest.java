@@ -41,7 +41,7 @@ class PluginStateTest {
     void loadsEverythingAndFillsInTheServerVersion() {
         var loaded = load(true);
         var s = loaded.state();
-        assertEquals("claude-haiku-5-5", s.config().model());
+        assertEquals("claude-sonnet-5-5", s.config().model());
         assertTrue(s.systemPrompt().contains("version 26.3"));
         assertTrue(s.systemPrompt().contains("# Persona"));
         assertFalse(s.refusals().isEmpty());
@@ -59,7 +59,7 @@ class PluginStateTest {
 
     @Test
     void editedConfigAndPersonaAreRead() throws Exception {
-        Files.writeString(dir.resolve("config.yml"), "model: other\nlimits:\n  cooldown-seconds: 9\n");
+        Files.writeString(dir.resolve("config.yml"), "config-version: 4\nmodel: other\nlimits:\n  cooldown-seconds: 9\n");
         Files.writeString(dir.resolve("persona.md"), "grumpy test persona");
         var s = load(true).state();
         assertEquals("other", s.config().model());
@@ -73,7 +73,7 @@ class PluginStateTest {
         Files.writeString(dir.resolve("config.yml"), "model: [unclosed\n  - : :\n");
         assertThrows(IllegalStateException.class, () -> load(true));
         var loaded = load(false);
-        assertEquals("claude-haiku-5-5", loaded.state().config().model());
+        assertEquals("claude-sonnet-5-5", loaded.state().config().model());
         assertEquals(1, loaded.warnings().size());
     }
 

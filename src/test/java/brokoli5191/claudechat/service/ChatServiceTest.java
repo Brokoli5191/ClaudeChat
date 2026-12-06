@@ -540,7 +540,7 @@ class ChatServiceTest {
     void budgetReachedBlocksWithoutRollingOrCooldownAndTellsAdminsOnce() throws Exception {
         overrides.set("limits.cooldown-seconds", 5);
         start();
-        usage.record(new UsageRecord(40_000_000, 0, 0, 0, 0)); // 4 USD at 0.10 per MTok
+        usage.record(new UsageRecord(2_000_000, 0, 0, 0, 0)); // 4 USD at 2.0 per MTok
         assertTrue(usage.blocked());
 
         ask(max, Channel.PRIVATE, Q);
@@ -1140,8 +1140,13 @@ class ChatServiceTest {
 
     /** A triggered ANSWER that is answered with "hi": afterwards the player has an open window. */
     private void openWindow(UUID who) throws Exception {
+        openWindow(who, "hi");
+    }
+
+    /** Like {@link #openWindow(UUID)} with another reply, for two players in one test (no repeat). */
+    private void openWindow(UUID who, String replyText) throws Exception {
         dice.rolls.add(0.9);
-        api.willReturn(reply("hi"));
+        api.willReturn(reply(replyText));
         say(who, "claude hallo");
         settle();
         assertTrue(windows.isOpen(who));
@@ -1335,32 +1340,20 @@ class ChatServiceTest {
     }
 
     @Test
-    void theNameOfAnotherOnlinePlayerEndsTheWindowAndIsNoRequest() throws Exception {
+    void aMessageNamingAnotherOnlinePlayerIsAnOrdinaryContinueRequest() throws Exception {
         start();
         openWindow(max);
-        say(max, "anna kommst du"); // for Anna: no request, no API call scripted
+        api.willReturn(reply("<<skip>>"));
+        say(max, "anna kommst du");
         settle();
-        assertEquals(1, api.requests.size());
-        assertFalse(windows.isOpen(max), "the window ended");
-        say(max, "und wie gehts"); // still nothing
-        settle();
-        assertEquals(1, api.requests.size());
-    }
-
-    @Test
-    void aNameThatIsOnlyPartOfAWordDoesNotEndTheWindow() throws Exception {
-        start();
-        openWindow(max);
+        assertEquals(2, api.requests.size(), "routed to the model, which decides");
+        assertTrue(api.requests.get(1).userTurn().startsWith("[mode: CONTINUE]"));
+        assertTrue(windows.isOpen(max), "naming somebody does not end the window");
         api.willReturn(reply("jo"));
-        say(max, "annabel ist nett"); // "Anna" is not a whole word here
+        say(max, "anna wo bist du eigentlich");
         settle();
-        assertEquals(2, api.requests.size());
-        assertTrue(windows.isOpen(max));
-        // The player's own name is no "other player".
-        api.willReturn(reply("ja"));
-        say(max, "ich bin max");
-        settle();
-        assertEquals(3, api.requests.size());
+        assertEquals(List.of("hi", "jo"), publicLines());
+        assertEquals(List.of("ANSWER/ok", "CONTINUE/skip", "CONTINUE/ok"), logRows());
     }
 
     @Test
@@ -1396,32 +1389,51 @@ class ChatServiceTest {
     }
 
     @Test
-    void twoSkipsInARowCloseTheWindowButSkipAnswerSkipDoesNot() throws Exception {
+    void anyNumberOfSkipsInARowKeepTheWindowOpen() throws Exception {
         start();
         openWindow(max);
-        api.willReturn(reply("<<skip>>"));
-        say(max, "krass");
+        for (String text : List.of("krass", "lol", "ok", "hm")) {
+            api.willReturn(reply("<<skip>>"));
+            say(max, text);
+            settle();
+            assertTrue(windows.isOpen(max), "after '" + text + "'");
+        }
+        api.willReturn(reply("jo"));
+        say(max, "wie geht das");
         settle();
-        api.willReturn(reply("<<skip>>"));
-        say(max, "lol");
-        settle();
-        assertFalse(windows.isOpen(max), "two skips in a row end the window");
+        assertEquals(List.of("hi", "jo"), publicLines());
+        assertEquals(
+                List.of("ANSWER/ok", "CONTINUE/skip", "CONTINUE/skip", "CONTINUE/skip", "CONTINUE/skip", "CONTINUE/ok"),
+                logRows());
+    }
+
+    @Test
+    void skipsCountAgainstMaxTurnsAndCloseTheWindowThere() throws Exception {
+        overrides.set("conversation.max-turns", 3);
+        start();
+        openWindow(max);
+        for (int i = 0; i < 3; i++) {
+            api.willReturn(reply("<<skip>>"));
+            say(max, "krass");
+            settle();
+        }
+        assertFalse(windows.isOpen(max), "3 skips used up max-turns 3");
         say(max, "hallo?");
         settle();
-        assertEquals(3, api.requests.size(), "no request for the message after the window closed");
+        assertEquals(4, api.requests.size(), "no request after the window closed");
+    }
 
-        // skip, answer, skip: the answer resets the count
+    @Test
+    void aSkipDoesNotExtendTheWindowSoTheTimeoutStillCloses() throws Exception {
+        start();
         openWindow(max);
+        clock.now = clock.now.plusSeconds(40);
         api.willReturn(reply("<<skip>>"));
         say(max, "krass");
         settle();
-        api.willReturn(reply("jo"));
-        say(max, "und jetzt");
-        settle();
-        api.willReturn(reply("<<skip>>"));
-        say(max, "lol");
-        settle();
         assertTrue(windows.isOpen(max));
+        clock.now = clock.now.plusSeconds(21); // 61 s after Claude's reply
+        assertFalse(windows.isOpen(max));
     }
 
     @Test
@@ -1577,7 +1589,7 @@ class ChatServiceTest {
         overrides.set("limits.max-concurrent", 1);
         start();
         openWindow(max);
-        openWindow(anna);
+        openWindow(anna, "hi anna");
 
         // No permission.
         host.noUse.add(max);
@@ -1590,7 +1602,7 @@ class ChatServiceTest {
         settle();
         memory.unblock(max).join();
         // Budget.
-        usage.record(new UsageRecord(40_000_000, 0, 0, 0, 0));
+        usage.record(new UsageRecord(2_000_000, 0, 0, 0, 0));
         assertTrue(usage.blocked());
         say(max, "und");
         settle();
@@ -1639,7 +1651,7 @@ class ChatServiceTest {
         say(max, "und");
         settle();
         assertEquals(1, api.requests.size());
-        openWindow(max);
+        openWindow(max, "hi nochmal");
         windows.close(max); // what /claudechat reset does
         say(max, "und");
         settle();
@@ -1686,7 +1698,7 @@ class ChatServiceTest {
         dice.rolls.add(0.05);
         say(eva, "claude was ist ein ghast");
         settle();
-        api.willReturn(reply("ein mob"));
+        api.willReturn(reply("ein anderer mob"));
         say(eva, "und");
         settle();
         assertTrue(api.requests.get(2).userTurn().startsWith("[mode: CONTINUE]"));
@@ -1830,5 +1842,301 @@ class ChatServiceTest {
         assertEquals(2, api.requests.size(), "the triggered message was not turned into a request");
         assertFalse(publicLines().stream().filter(l -> !l.equals("hi") && !l.equals("na gut")).toList().isEmpty(),
                 "typing line shown");
+    }
+
+    // ---- repetition guard (fix-6, spec 6.4) ----------------------------------------------
+
+    private static final String NOTE = "[note] Your last reply repeated an earlier message. Say it differently.";
+
+    private void askAnswer(UUID who, String text) {
+        dice.rolls.add(0.9);
+        say(who, text);
+    }
+
+    @Test
+    void aRepeatToTheSamePlayerIsRetriedOnceWithTheNoteAsTheLastLine() throws Exception {
+        start();
+        api.willReturn(reply("höhe 15 im nether"));
+        askAnswer(max, "claude wo ist ancient debris");
+        settle();
+        api.willReturn(reply("Höhe 15 im Nether!")); // same after normalising
+        api.willReturn(reply("graben auf 15"));
+        askAnswer(max, "claude nochmal bitte");
+        settle();
+
+        assertEquals(3, api.requests.size(), "one retry");
+        String first = api.requests.get(1).userTurn();
+        String retry = api.requests.get(2).userTurn();
+        assertFalse(first.contains("[note]"), first);
+        assertTrue(retry.endsWith("\n" + NOTE), retry);
+        assertEquals(first + "\n" + NOTE, retry, "same turn plus the note line");
+        assertEquals(api.requests.get(1).history(), api.requests.get(2).history());
+        assertEquals(List.of("höhe 15 im nether", "graben auf 15"), publicLines());
+        assertEquals(List.of("ANSWER/ok", "ANSWER/repeat", "ANSWER/ok"), logRows());
+    }
+
+    @Test
+    void aRepeatOfAPublicLineSaidToAnotherPlayerIsRetried() throws Exception {
+        start();
+        api.willReturn(reply("höhe 15 im nether"));
+        askAnswer(max, "claude wo ist ancient debris");
+        settle();
+        api.willReturn(reply("höhe 15 im nether"));
+        api.willReturn(reply("keine ahnung ehrlich"));
+        askAnswer(anna, "claude und du anna");
+        settle();
+        assertEquals(3, api.requests.size());
+        assertTrue(api.requests.get(2).userTurn().endsWith(NOTE));
+        assertEquals(List.of("höhe 15 im nether", "keine ahnung ehrlich"), publicLines());
+    }
+
+    @Test
+    void aPrivateLineRepeatedInPublicToTheSamePlayerIsRetriedButNotForAnotherPlayer() throws Exception {
+        start();
+        api.willReturn(reply("geheim 42"));
+        dice.rolls.add(0.9);
+        ask(max, Channel.PRIVATE, "claude was ist die zahl");
+        settle();
+        // Anna did not get that line and it was not public: no retry.
+        api.willReturn(reply("geheim 42"));
+        askAnswer(anna, "claude was ist die zahl");
+        settle();
+        assertEquals(2, api.requests.size());
+        // Max gets it again: retried.
+        api.willReturn(reply("geheim 42"));
+        api.willReturn(reply("zweiundvierzig"));
+        askAnswer(max, "claude nochmal die zahl");
+        settle();
+        assertEquals(4, api.requests.size());
+    }
+
+    @Test
+    void aSecondRepeatIsSentAnyway() throws Exception {
+        start();
+        api.willReturn(reply("jo passt"));
+        askAnswer(max, "claude a");
+        settle();
+        api.willReturn(reply("jo passt"));
+        api.willReturn(reply("Jo passt!"));
+        askAnswer(max, "claude b");
+        settle();
+        assertEquals(3, api.requests.size(), "exactly one retry");
+        assertEquals(List.of("jo passt", "Jo passt!"), publicLines());
+        assertEquals(List.of("ANSWER/ok", "ANSWER/repeat", "ANSWER/ok"), logRows());
+    }
+
+    @Test
+    void noRetryWithoutARepeat() throws Exception {
+        start();
+        api.willReturn(reply("eins"));
+        askAnswer(max, "claude a");
+        settle();
+        api.willReturn(reply("zwei"));
+        askAnswer(max, "claude b");
+        settle();
+        assertEquals(2, api.requests.size());
+        assertEquals(List.of("ANSWER/ok", "ANSWER/ok"), logRows());
+    }
+
+    @Test
+    void oneRepeatedLineOfSeveralTriggersTheRetry() throws Exception {
+        start();
+        api.willReturn(reply("jo"));
+        askAnswer(max, "claude a");
+        settle();
+        api.willReturn(reply("etwas neues\nJo."));
+        api.willReturn(reply("ganz anders"));
+        askAnswer(max, "claude b");
+        settle();
+        assertEquals(3, api.requests.size());
+    }
+
+    @Test
+    void onlyTheLastEightLinesAreRemembered() throws Exception {
+        start();
+        for (int i = 0; i < 9; i++) {
+            api.willReturn(reply("zeile " + i));
+            askAnswer(max, "claude frage " + i);
+            settle();
+        }
+        api.willReturn(reply("zeile 0")); // pushed out
+        askAnswer(max, "claude noch eine");
+        settle();
+        assertEquals(10, api.requests.size(), "no retry for line 0");
+        api.willReturn(reply("zeile 5")); // still in
+        api.willReturn(reply("neu"));
+        askAnswer(max, "claude und noch eine");
+        settle();
+        assertEquals(12, api.requests.size());
+    }
+
+    @Test
+    void aFailingRetrySendsTheOriginalReply() throws Exception {
+        start();
+        api.willReturn(reply("jo passt"));
+        askAnswer(max, "claude a");
+        settle();
+        api.willReturn(reply("jo passt"));
+        api.willReturn(new ApiResult.Failure(ApiResult.Kind.OVERLOADED, "529", null));
+        askAnswer(max, "claude b");
+        settle();
+        assertEquals(List.of("jo passt", "jo passt"), publicLines());
+        assertTrue(greyNotices(max).isEmpty(), "no error message, a reply was sent");
+        assertEquals(List.of("ANSWER/ok", "ANSWER/repeat", "ANSWER/error_overloaded"), logRows());
+        assertEquals(List.of(new ChatTurn("claude a", "jo passt"), new ChatTurn("claude b", "jo passt")), history(max));
+    }
+
+    @Test
+    void anEmptyRetrySendsTheOriginalReply() throws Exception {
+        start();
+        api.willReturn(reply("jo passt"));
+        askAnswer(max, "claude a");
+        settle();
+        api.willReturn(reply("jo passt"));
+        api.willReturn(new ApiResult.Success("", true, new UsageRecord(100, 20, 0, 0, 0), "req_2"));
+        askAnswer(max, "claude b");
+        settle();
+        assertEquals(List.of("jo passt", "jo passt"), publicLines());
+    }
+
+    @Test
+    void bothRequestsAreBookedAndTheHistoryHasNoNote() throws Exception {
+        start();
+        api.willReturn(reply("jo passt"));
+        askAnswer(max, "claude a");
+        settle();
+        double afterFirst = usage.spentToday();
+        assertTrue(afterFirst > 0);
+        api.willReturn(reply("jo passt"));
+        api.willReturn(reply("na gut dann so"));
+        askAnswer(max, "claude b");
+        settle();
+        assertEquals(afterFirst * 3, usage.spentToday(), 1e-12, "three calls paid for");
+        List<ChatTurn> h = history(max);
+        assertEquals(List.of(new ChatTurn("claude a", "jo passt"), new ChatTurn("claude b", "na gut dann so")), h);
+        assertFalse(h.get(1).user().contains("[note]"));
+        // The next request does not see the note either.
+        api.willReturn(reply("noch was"));
+        askAnswer(max, "claude c");
+        settle();
+        assertTrue(api.requests.get(api.requests.size() - 1).history().stream()
+                .noneMatch(t -> t.user().contains("[note]")));
+    }
+
+    @Test
+    void theRetryNeedsNoSecondPermitNoCooldownNoTypingLine() throws Exception {
+        overrides.set("limits.cooldown-seconds", 5);
+        overrides.set("limits.max-concurrent", 1);
+        start();
+        api.willReturn(reply("jo passt"));
+        askAnswer(max, "claude a");
+        settle();
+        clock.now = clock.now.plusSeconds(10);
+        api.willReturn(reply("jo passt"));
+        CompletableFuture<ApiResult> held = api.willHold();
+        askAnswer(max, "claude b");
+        awaitUntil(() -> api.requests.size() == 3);
+        assertEquals(1, limits.availableGlobal(), "the retry takes no permit");
+        assertTrue(limits.inFlight(max), "but it keeps the in-flight slot");
+        held.complete(reply("anders"));
+        settle();
+        assertEquals(3, api.requests.size());
+        assertEquals(List.of("jo passt", "anders"), publicLines(), "no typing line, no extra message");
+        assertFalse(limits.inFlight(max));
+        assertEquals(1, limits.availableGlobal());
+        // The cooldown started once, at the request: it is over after 5 s.
+        assertEquals(5, limits.cooldownRemaining(max, false));
+    }
+
+    @Test
+    void theRetryCostsNoExtraTurnAgainstMaxTurns() throws Exception {
+        overrides.set("conversation.max-turns", 2);
+        start();
+        openWindow(max); // "hi"
+        api.willReturn(reply("hi"));
+        api.willReturn(reply("jo klar"));
+        say(max, "und");
+        settle();
+        assertTrue(windows.isOpen(max), "one turn used of two, the retry counted nothing");
+        assertEquals(1, windows.snapshot().get(0).turns());
+        api.willReturn(reply("letzte"));
+        say(max, "noch was");
+        settle();
+        assertFalse(windows.isOpen(max), "two turns used");
+        assertEquals(List.of("hi", "jo klar", "letzte"), publicLines());
+    }
+
+    @Test
+    void aRetryThatSkipsInContinueIsANormalSkip() throws Exception {
+        start();
+        openWindow(max); // "hi"
+        api.willReturn(reply("hi"));
+        api.willReturn(reply("<<skip>>"));
+        say(max, "und");
+        settle();
+        assertEquals(List.of("hi"), publicLines());
+        assertEquals(List.of("ANSWER/ok", "CONTINUE/repeat", "CONTINUE/skip"), logRows());
+        assertTrue(windows.isOpen(max));
+        assertEquals(List.of(new ChatTurn("claude hallo", "hi")), history(max));
+    }
+
+    @Test
+    void aRetryThatSkipsOutsideContinueIsAFailedAnswer() throws Exception {
+        start();
+        api.willReturn(reply("jo passt"));
+        askAnswer(max, "claude a");
+        settle();
+        api.willReturn(reply("jo passt"));
+        api.willReturn(reply("<<skip>>"));
+        askAnswer(max, "claude b");
+        settle();
+        assertEquals(List.of("jo passt"), publicLines());
+        assertEquals(List.of("ANSWER/ok", "ANSWER/repeat", "ANSWER/skip_outside_continue"), logRows());
+    }
+
+    @Test
+    void aSkipFirstIsNeverRetriedAndPoolLinesMakeNoCall() throws Exception {
+        start();
+        dice.rolls.add(0.05); // REFUSE: local pool line "na"
+        say(max, Q);
+        settle();
+        assertTrue(api.requests.isEmpty(), "pool lines never call the API, so no guard");
+        // The pool line is remembered: a model reply "na" is a repeat.
+        api.willReturn(reply("Na."));
+        api.willReturn(reply("doch schon"));
+        askAnswer(max, "claude bitte");
+        settle();
+        assertEquals(2, api.requests.size());
+        assertEquals(List.of("na", "doch schon"), publicLines());
+    }
+
+    @Test
+    void quittingForgetsTheLinesOfThatPlayerButNotThePublicOnes() throws Exception {
+        start();
+        api.willReturn(reply("jo passt"));
+        askAnswer(max, "claude a");
+        settle();
+        chat.playerQuit(max);
+        // Public line stays known: still a repeat for max, and for anna.
+        api.willReturn(reply("jo passt"));
+        api.willReturn(reply("anders"));
+        askAnswer(anna, "claude b");
+        settle();
+        assertEquals(3, api.requests.size());
+    }
+
+    @Test
+    void aPrivateLineIsForgottenOnQuit() throws Exception {
+        start();
+        api.willReturn(reply("geheim 42"));
+        dice.rolls.add(0.9);
+        ask(max, Channel.PRIVATE, "claude zahl");
+        settle();
+        chat.playerQuit(max);
+        api.willReturn(reply("geheim 42"));
+        dice.rolls.add(0.9);
+        ask(max, Channel.PRIVATE, "claude zahl nochmal");
+        settle();
+        assertEquals(2, api.requests.size(), "forgotten on quit, no retry");
     }
 }

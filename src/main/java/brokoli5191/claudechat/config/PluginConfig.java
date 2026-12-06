@@ -73,7 +73,8 @@ public record PluginConfig(
             boolean enabled,
             double lowercaseChance,
             double stripFinalPeriodChance,
-            double typoChance) {}
+            double typoChance,
+            double stripTrailingLolChance) {}
 
     public record WebSearch(boolean enabled, int maxUses) {}
 
@@ -221,7 +222,8 @@ public record PluginConfig(
                             bool("humanize.enabled"),
                             dbl("humanize.lowercase-chance"),
                             dbl("humanize.strip-final-period-chance"),
-                            dbl("humanize.typo-chance")),
+                            dbl("humanize.typo-chance"),
+                            dbl("humanize.strip-trailing-lol-chance")),
                     new WebSearch(bool("web-search.enabled"), integer("web-search.max-uses")),
                     new Memory(integer("memory.private-pairs"), integer("memory.retention-days")),
                     new PublicContext(

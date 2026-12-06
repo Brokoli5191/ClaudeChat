@@ -62,9 +62,13 @@ class AnthropicClientTest {
     }
 
     private AnthropicClient.Settings settings(boolean webSearch, Duration timeout) {
+        return settings(webSearch, timeout, "claude-haiku-5-5");
+    }
+
+    private AnthropicClient.Settings settings(boolean webSearch, Duration timeout, String model) {
         return new AnthropicClient.Settings(
                 "http://127.0.0.1:" + server.getAddress().getPort(),
-                "claude-haiku-5-5",
+                model,
                 1024,
                 timeout,
                 "low",
@@ -261,7 +265,7 @@ class AnthropicClientTest {
     private List<String> playerLines(ApiResult r) {
         brokoli5191.claudechat.output.Humanizer h =
                 new brokoli5191.claudechat.output.Humanizer(
-                        new brokoli5191.claudechat.config.PluginConfig.Humanize(true, 1.0, 1.0, 0.0),
+                        new brokoli5191.claudechat.config.PluginConfig.Humanize(true, 1.0, 1.0, 0.0, 0.0),
                         new java.util.Random(1),
                         List::of);
         List<String> out = new ArrayList<>();
@@ -432,6 +436,68 @@ class AnthropicClientTest {
         success(call());
         assertEquals("adaptive", seen.get(2).body().getAsJsonObject("thinking").get("type").getAsString());
         assertEquals(1, warnings.size());
+    }
+
+    @Test
+    void sonnet55SendsBetweenToolsAndNoOtherThinkingField() throws Exception {
+        settings = settings(true, Duration.ofSeconds(5), "claude-sonnet-5-5");
+        respond(200, ok("end_turn", "na"));
+        success(call());
+        JsonObject b = seen.get(0).body();
+        assertEquals("claude-sonnet-5-5", b.get("model").getAsString());
+        assertEquals("between_tools", b.getAsJsonObject("thinking").get("type").getAsString());
+        assertEquals(1, b.getAsJsonObject("thinking").size());
+        assertEquals("low", b.getAsJsonObject("output_config").get("effort").getAsString());
+    }
+
+    @Test
+    void sonnet55WithASuffixAlsoSendsBetweenTools() throws Exception {
+        settings = settings(true, Duration.ofSeconds(5), "claude-sonnet-5-5-20261201");
+        respond(200, ok("end_turn", "na"));
+        success(call());
+        assertEquals(
+                "between_tools",
+                seen.get(0).body().getAsJsonObject("thinking").get("type").getAsString());
+    }
+
+    @Test
+    void otherModelsSendDisabled() throws Exception {
+        for (String model : List.of("claude-haiku-5-5", "claude-sonnet-4-5", "claude-opus-5-5")) {
+            seen.clear();
+            settings = settings(true, Duration.ofSeconds(5), model);
+            respond(200, ok("end_turn", "na"));
+            success(call());
+            assertEquals(
+                    "disabled",
+                    seen.get(0).body().getAsJsonObject("thinking").get("type").getAsString(),
+                    model);
+        }
+    }
+
+    @Test
+    void sonnet55ThinkingRejectionFallsBackToAdaptive() throws Exception {
+        settings = settings(true, Duration.ofSeconds(5), "claude-sonnet-5-5");
+        respond(400, error("invalid_request_error", "thinking: between_tools is not supported"));
+        respond(200, ok("end_turn", "na"));
+        success(call());
+        assertEquals("between_tools", seen.get(0).body().getAsJsonObject("thinking").get("type").getAsString());
+        assertEquals("adaptive", seen.get(1).body().getAsJsonObject("thinking").get("type").getAsString());
+        assertTrue(client.thinkingFallbackActive());
+    }
+
+    @Test
+    void thinkingBlockBetweenSearchResultAndTextIsDropped() throws Exception {
+        respond(
+                200,
+                """
+                {"content":[
+                  {"type":"server_tool_use","id":"s1","name":"web_search","input":{"query":"q"}},
+                  {"type":"web_search_tool_result","tool_use_id":"s1","content":[]},
+                  {"type":"thinking","thinking":"ich fasse zusammen","signature":"x"},
+                  {"type":"text","text":"java 26.3"}
+                ],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5}}
+                """);
+        assertEquals("java 26.3", success(call()).text());
     }
 
     @Test
