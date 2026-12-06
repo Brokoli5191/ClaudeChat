@@ -83,7 +83,7 @@ JUnit covers the logic behind each scenario (see `MemoryServiceRobustnessTest`, 
 
 - [ ] Key missing: no key file and no `ANTHROPIC_API_KEY`. Asking Claude (public and `/msg`) gives the grey offline notice, the log has one error and no stack trace, and the server keeps running.
 - [ ] Key wrong: a bogus key gives the grey offline notice, the log shows `INVALID_KEY` without the key. Fix the key file and `/claudechat reload`: the next request works.
-- [ ] Network gone (block outbound HTTPS on the host, or use a bad `api.base-url`): requests fail after at most the configured timeout with the grey offline notice, `/claudechat status` shows the last error, no TPS drop. After the network is back the next request works.
+- [ ] Network gone (block outbound HTTPS on the host, or use a bad `api.base-url`): requests fail after at most the configured timeout with the grey error message (`messages.error`, "Da ist was schiefgelaufen ..."), not the offline notice (spec 7: the offline notice is only for a missing or invalid key), `/claudechat status` shows the last error, no TPS drop. After the network is back the next request works.
 - [ ] Budget reached (`limits.daily-budget-usd: 0.001`): the "Feierabend" message appears, one admin notice only, and after a restart on the same day the budget is still used up.
 - [ ] Restart during a running request: stop the server while a request is in flight. Shutdown completes cleanly, no SQLite error, and the unfinished question is not in the history after the restart (no half pair). The same player can ask again right away.
 - [ ] Restart while lines of a reply are still scheduled: the remaining lines are not sent after the restart, no error in the log.

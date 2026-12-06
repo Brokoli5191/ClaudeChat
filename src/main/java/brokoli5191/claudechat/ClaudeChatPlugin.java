@@ -21,6 +21,7 @@ import brokoli5191.claudechat.service.MemoryService;
 import brokoli5191.claudechat.service.UsageService;
 import brokoli5191.claudechat.storage.SQLiteStorage;
 import java.net.http.HttpClient;
+import java.time.Duration;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.Random;
@@ -45,6 +46,8 @@ public final class ClaudeChatPlugin extends JavaPlugin {
     private ChannelContext channelContext;
     private MoodService mood;
     private EventFeed eventFeed;
+    private ChatService chatService;
+    private AnthropicClient apiClient;
 
     /** Result of {@link #reloadAsync}, delivered on the main thread. */
     public record ReloadResult(boolean ok, boolean alreadyRunning, String error) {}
@@ -118,6 +121,7 @@ public final class ClaudeChatPlugin extends JavaPlugin {
                         () -> apiKey().key().orElse(null),
                         loadSalt(),
                         getLogger()::warning);
+        apiClient = client;
         ChatService chat =
                 new ChatService(
                         host,
@@ -133,6 +137,7 @@ public final class ClaudeChatPlugin extends JavaPlugin {
                         diagnostics,
                         getLogger(),
                         new Random());
+        chatService = chat;
         new ClaudeChatCommand(this, chat, client, memory, mood, diagnostics, channelContext, host)
                 .register();
         getServer().getPluginManager().registerEvents(new ServerEventListener(this, eventFeed), this);
@@ -155,6 +160,13 @@ public final class ClaudeChatPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        // Order matters (spec 8). First stop the chat service: no more replies, nothing scheduled,
+        // and wait (bounded) for running API calls so that their cost is booked while the
+        // database is still open. Then close the HTTP client (cancels what is still running and
+        // ends its selector thread). Only then close the database.
+        Duration wait = Duration.ofSeconds(5);
+        if (chatService != null) chatService.shutdown(wait);
+        if (apiClient != null) apiClient.shutdown(Duration.ofMillis(500));
         if (memory != null) memory.close();
     }
 

@@ -94,6 +94,21 @@ public final class AnthropicClient implements ApiClient {
         return webSearchDisabled.get();
     }
 
+    /**
+     * Stops accepting requests, waits up to {@code wait} for running ones, then cancels the rest.
+     * Ends the HttpClient's selector thread, which would otherwise keep the plugin class loader
+     * alive after a disable.
+     */
+    public void shutdown(java.time.Duration wait) {
+        http.shutdown();
+        try {
+            if (!http.awaitTermination(wait)) http.shutdownNow();
+        } catch (InterruptedException e) {
+            http.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
+
     @Override
     public boolean hasKey() {
         String key = apiKey.get();

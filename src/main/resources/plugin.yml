@@ -9,7 +9,7 @@ libraries:
   - org.xerial:sqlite-jdbc:${sqliteVersion}
 permissions:
   claudechat.use:
-    description: Talk to Claude and use the basic /claudechat commands.
+    description: Talk to Claude via the chat trigger, /msg and /r, and use the basic /claudechat commands.
     default: true
   claudechat.admin:
     description: Manage ClaudeChat (block, reload, mood, debug, usage all, reset others).

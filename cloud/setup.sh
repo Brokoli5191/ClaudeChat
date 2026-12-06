@@ -18,6 +18,8 @@ if [ ! -x "/opt/gradle-$GRADLE_VERSION/bin/gradle" ]; then
   unzip -q -o /tmp/gradle.zip -d /opt && rm -f /tmp/gradle.zip
 fi
 ln -sf "/opt/gradle-$GRADLE_VERSION/bin/gradle" /usr/local/bin/gradle
+# Keep /opt/gradle pointing at the installed version, but never touch a real directory.
+if [ -L /opt/gradle ] || [ ! -e /opt/gradle ]; then ln -sfn "/opt/gradle-$GRADLE_VERSION" /opt/gradle; fi
 
 update-alternatives --set java "$JDK_DIR/bin/java" >/dev/null 2>&1 || true
 update-alternatives --set javac "$JDK_DIR/bin/javac" >/dev/null 2>&1 || true

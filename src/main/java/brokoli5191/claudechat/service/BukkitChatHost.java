@@ -59,6 +59,10 @@ public final class BukkitChatHost implements ChatHost {
 
     @Override
     public boolean hasPermission(UUID id, String permission) {
+        // Simulated players come from the console only (/claudechat simulate, used by the E2E
+        // test). The console may talk to Claude, but gets no other permission, so cooldowns and
+        // everything else behave as before.
+        if (simulated.containsKey(id)) return "claudechat.use".equals(permission);
         Player p = Bukkit.getPlayer(id);
         return p != null && p.hasPermission(permission);
     }

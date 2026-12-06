@@ -42,13 +42,18 @@ public final class ReplyFormatter {
     private static final Pattern FANCY_TAG =
             Pattern.compile("(?i)</?(?:gradient|rainbow|transition)(?::[^>]*)?>");
 
+    /** A section sign and the character after it, or a dangling one at the end: legacy codes. */
+    private static final Pattern SECTION_CODE = Pattern.compile("\u00a7(?:.|$)", Pattern.DOTALL);
+
     public Component format(String line) {
         return RESTRICTED.deserialize(sanitize(line));
     }
 
     /** Markdown scraping and removal of hex, gradient and rainbow tags. */
     static String sanitize(String line) {
-        String s = scrapeMarkdown(line);
+        // Legacy codes from the model (including the obfuscation code) must never reach the
+        // client. Player input is not parsed here at all.
+        String s = scrapeMarkdown(SECTION_CODE.matcher(line).replaceAll(""));
         s = HEX_TAG.matcher(s).replaceAll("");
         if (HEX_COLOR_TAG.matcher(s).find()) {
             s = HEX_COLOR_TAG.matcher(s).replaceAll("");

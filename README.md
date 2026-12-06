@@ -4,10 +4,19 @@ Paper-Plugin, das Claude als genervten Mitspieler in den Serverchat holt. Angesp
 
 ## Voraussetzungen
 
-- Paper 26.3 (Purpur ist kompatibel)
+- Paper 26.3 (nur darauf getestet, siehe "Getestet" unten)
 - Java 25
 - Internet beim ersten Start: Paper lädt dabei den SQLite-Treiber (sqlite-jdbc) von Maven Central. Danach läuft er aus dem Cache.
 - Ein Anthropic-API-Key mit Guthaben
+
+## Getestet
+
+Getestet ist ausschließlich Paper 26.3. Folgendes ist **nicht getestet**, es kann funktionieren, ist aber nicht geprüft:
+
+- Purpur (und andere Paper-Forks)
+- LuckPerms
+- LPC (LuckPerms Chat)
+- FreedomChat
 
 ## Installation
 
@@ -21,7 +30,7 @@ Zum Testen in den Chat schreiben: `claude wie bekomm ich netherite`. Mit `/claud
 
 ## Optional: Chatformat wie bei LuckPerms Chat (LPC)
 
-LPC formatiert nur Nachrichten echter Spieler, Claudes Zeilen baut das Plugin deshalb selbst. In `config.yml` steht das Format unter `chat-format.public`. Die Syntax ist die von LPC, ein vorhandenes Format lässt sich also hinüberkopieren:
+LPC formatiert nur Nachrichten echter Spieler, Claudes Zeilen baut das Plugin deshalb selbst. In `config.yml` steht das Format unter `chat-format.public`. Die Syntax ist an LPC angelehnt (nicht mit LPC selbst getestet), ein vorhandenes Format lässt sich also meist hinüberkopieren:
 
 - Farbcodes `&0` bis `&f`, Formatcodes `&k &l &m &n &o &r`
 - Hex-Farben als `&#RRGGBB`

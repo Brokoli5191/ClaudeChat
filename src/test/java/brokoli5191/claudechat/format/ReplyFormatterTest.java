@@ -96,4 +96,13 @@ class ReplyFormatterTest {
             assertNull(styleOf(c, "x").color(), in);
         }
     }
+
+    @Test
+    void sectionSignCodesFromTheModelAreStripped() {
+        assertEquals("geheim rot", plain(f.format("\u00a7kgeheim \u00a74rot")));
+        assertEquals("ende", plain(f.format("ende\u00a7")));
+        assertEquals("ab", plain(f.format("a\u00a7lb")));
+        // MiniMessage tags from the model still work next to it.
+        assertEquals("rot", plain(f.format("<red>\u00a7krot</red>")));
+    }
 }

@@ -97,6 +97,8 @@ class ChatServiceTest {
         long tick;
         final Map<UUID, String> online = new java.util.LinkedHashMap<>();
         final Map<UUID, Set<String>> permissions = new java.util.HashMap<>();
+        /** Players whose claudechat.use is revoked. Everybody has it by default (plugin.yml). */
+        final Set<UUID> noUse = new java.util.HashSet<>();
         final List<Sent> toPlayers = new ArrayList<>();
         final List<Sent> broadcasts = new ArrayList<>();
         final List<Component> toAdmins = new ArrayList<>();
@@ -127,6 +129,7 @@ class ChatServiceTest {
 
         @Override
         public boolean hasPermission(UUID player, String permission) {
+            if ("claudechat.use".equals(permission)) return !noUse.contains(player);
             return permissions.getOrDefault(player, Set.of()).contains(permission);
         }
 
@@ -254,7 +257,13 @@ class ChatServiceTest {
         config = PluginConfig.from(overrides, defaults);
         storage = new SQLiteStorage(dir.resolve("history.db"));
         memory = new MemoryService(storage, config::memory, warnings::add);
-        usage = new UsageService(config::limits, config::pricing, clock, warnings::add, (d, u, c) -> {});
+        usage =
+                new UsageService(
+                        config::limits,
+                        config::pricing,
+                        clock,
+                        warnings::add,
+                        (d, u, c) -> memory.addDailyUsage(d, u, c));
         limits = new LimitService(config::limits, clock);
         mood =
                 new MoodService(
@@ -722,6 +731,161 @@ class ChatServiceTest {
         assertTrue(api.requests.isEmpty());
         assertTrue(host.broadcasts.isEmpty());
         assertEquals(List.of(config.messages().blocked()), greyNotices(max));
+    }
+
+    // ---- claudechat.use (fix-2, spec 9) ---------------------------------------------------
+
+    @Test
+    void publicTriggerWithoutUseIsIgnoredSilently() throws Exception {
+        overrides.set("limits.cooldown-seconds", 5);
+        start();
+        host.noUse.add(max);
+        // No roll is scripted: a mood roll would fail the test.
+        ask(max, Channel.PUBLIC, Q);
+        settle();
+        assertTrue(api.requests.isEmpty(), "no API call");
+        assertTrue(host.broadcasts.isEmpty(), "no reply and no typing line");
+        assertTrue(host.toPlayers.isEmpty(), "not even a grey notice");
+        assertEquals(0, limits.cooldownRemaining(max, false), "no cooldown");
+        assertEquals(0.0, usage.spentToday(), 1e-12, "no budget");
+        assertEquals(List.of(), logRows());
+    }
+
+    @Test
+    void privateMessageWithoutUseGetsTheBlockedNotice() throws Exception {
+        start();
+        host.noUse.add(max);
+        ask(max, Channel.PRIVATE, Q);
+        settle();
+        assertTrue(api.requests.isEmpty());
+        assertEquals(List.of(config.messages().blocked()), greyNotices(max));
+        assertEquals(0, limits.cooldownRemaining(max, false));
+    }
+
+    @Test
+    void replyAfterLosingUseGetsTheBlockedNotice() throws Exception {
+        // /r goes through the same PRIVATE path as /msg. The permission can be revoked between.
+        start();
+        dice.rolls.add(0.9);
+        api.willReturn(reply("hi"));
+        ask(max, Channel.PRIVATE, Q);
+        settle();
+        host.toPlayers.clear();
+        host.noUse.add(max);
+        ask(max, Channel.PRIVATE, "und weiter?");
+        settle();
+        assertEquals(1, api.requests.size());
+        assertEquals(List.of(config.messages().blocked()), greyNotices(max));
+    }
+
+    @Test
+    void playerWithUseIsUnaffected() throws Exception {
+        start();
+        host.noUse.add(anna);
+        dice.rolls.add(0.9);
+        api.willReturn(reply("jo"));
+        ask(max, Channel.PUBLIC, Q);
+        settle();
+        assertEquals(List.of("jo"), publicLines());
+        assertEquals(1, api.requests.size());
+    }
+
+    // ---- public reply survives logout (fix-2 C7) -------------------------------------------
+
+    @Test
+    void publicReplyIsStillSentWhenTheAskerLeftDuringTheCall() throws Exception {
+        start();
+        dice.rolls.add(0.9);
+        CompletableFuture<ApiResult> held = api.willHold();
+        ask(max, Channel.PUBLIC, Q);
+        awaitUntil(() -> !api.requests.isEmpty());
+        host.online.remove(max);
+        held.complete(reply("eins\nzwei"));
+        settle();
+        assertEquals(List.of("eins", "zwei"), publicLines());
+        assertFalse(limits.inFlight(max));
+        assertEquals(List.of(new ChatTurn(Q, "eins\nzwei")), history(max));
+        assertEquals(3, limits.availableGlobal());
+    }
+
+    @Test
+    void privateReplyIsStillDroppedWhenTheAskerLeftDuringTheCall() throws Exception {
+        start();
+        dice.rolls.add(0.9);
+        CompletableFuture<ApiResult> held = api.willHold();
+        ask(max, Channel.PRIVATE, Q);
+        awaitUntil(() -> !api.requests.isEmpty());
+        host.online.remove(max);
+        held.complete(reply("geheim"));
+        settle();
+        assertTrue(host.toPlayers.isEmpty());
+        assertTrue(host.broadcasts.isEmpty());
+        assertFalse(limits.inFlight(max));
+        assertEquals(3, limits.availableGlobal());
+    }
+
+    // ---- clean shutdown (fix-2 A7) ---------------------------------------------------------
+
+    private double dailyUsageCost() throws Exception {
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("history.db"));
+                var st = c.createStatement();
+                var rs = st.executeQuery("SELECT COALESCE(SUM(cost_usd), 0) FROM daily_usage")) {
+            return rs.next() ? rs.getDouble(1) : 0.0;
+        }
+    }
+
+    @Test
+    void costOfARequestThatFinishesDuringShutdownIsStored() throws Exception {
+        start();
+        dice.rolls.add(0.9);
+        CompletableFuture<ApiResult> held = api.willHold();
+        ask(max, Channel.PUBLIC, Q);
+        awaitUntil(() -> !api.requests.isEmpty());
+        Thread late =
+                new Thread(
+                        () -> {
+                            try {
+                                Thread.sleep(200);
+                            } catch (InterruptedException ignored) {
+                            }
+                            held.complete(reply("zu spaet"));
+                        });
+        late.start();
+        // The plugin's onDisable sequence: chat first, then the database.
+        chat.shutdown(java.time.Duration.ofSeconds(5));
+        memory.close();
+        late.join();
+        assertTrue(dailyUsageCost() > 0, "the cost must have landed in daily_usage");
+        assertTrue(warnings.isEmpty(), warnings.toString());
+    }
+
+    @Test
+    void nothingIsSentOrScheduledAfterShutdown() throws Exception {
+        start();
+        dice.rolls.add(0.9);
+        CompletableFuture<ApiResult> held = api.willHold();
+        ask(max, Channel.PUBLIC, Q);
+        awaitUntil(() -> !api.requests.isEmpty());
+        chat.shutdown(java.time.Duration.ZERO); // gives up waiting at once
+        held.complete(reply("eins\nzwei"));
+        memory.dbSizeBytes().join();
+        assertTrue(host.mainQueue.isEmpty(), "nothing scheduled on the main thread");
+        host.runMainTasks();
+        assertTrue(host.broadcasts.isEmpty());
+        assertTrue(host.timedTasks.isEmpty());
+        // The usage write still happens: it does not need the main thread.
+        memory.dbSizeBytes().join();
+        assertTrue(dailyUsageCost() > 0);
+    }
+
+    @Test
+    void requestsAfterShutdownAreDropped() throws Exception {
+        start();
+        chat.shutdown(java.time.Duration.ZERO);
+        ask(max, Channel.PRIVATE, Q);
+        host.runMainTasks();
+        assertTrue(api.requests.isEmpty());
+        assertTrue(host.toPlayers.isEmpty());
     }
 
     // ---- failures, refusals, role breaks --------------------------------------------------

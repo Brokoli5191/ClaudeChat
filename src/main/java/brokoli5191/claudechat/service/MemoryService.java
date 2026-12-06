@@ -92,16 +92,23 @@ public final class MemoryService implements AutoCloseable {
     /** Adds one request to the day's usage totals. Failures are logged only. */
     public CompletableFuture<Void> addDailyUsage(
             String day, brokoli5191.claudechat.model.UsageRecord usage, double costUsd) {
-        return CompletableFuture.runAsync(
-                        () -> {
-                            try {
-                                storage.addDailyUsage(day, usage, costUsd);
-                            } catch (Exception e) {
-                                warn.accept("Could not store daily usage: " + e.getMessage());
-                            }
-                        },
-                        executor)
-                .exceptionally(e -> null);
+        try {
+            return CompletableFuture.runAsync(
+                            () -> {
+                                try {
+                                    storage.addDailyUsage(day, usage, costUsd);
+                                } catch (Exception e) {
+                                    warn.accept("Could not store daily usage: " + e.getMessage());
+                                }
+                            },
+                            executor)
+                    .exceptionally(e -> null);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // Closed already: the plugin shuts the chat service down first, so this is only a
+            // very late straggler. Say so instead of throwing into the HTTP thread.
+            warn.accept("Daily usage of " + day + " (" + costUsd + " USD) could not be stored: closed.");
+            return CompletableFuture.completedFuture(null);
+        }
     }
 
     /** Runs a storage call on the SQLite thread. Failures are logged and give the fallback. */

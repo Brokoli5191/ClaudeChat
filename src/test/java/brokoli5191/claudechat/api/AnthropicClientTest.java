@@ -486,4 +486,32 @@ class AnthropicClientTest {
             assertTrue((System.nanoTime() - start) / 1_000_000L < 5000);
         }
     }
+
+    @Test
+    void shutdownLetsARunningRequestFinishThenClosesTheHttpClient() throws Exception {
+        HttpClient http = HttpClient.newHttpClient();
+        AnthropicClient c =
+                new AnthropicClient(http, () -> settings, () -> key, "salt", warnings::add);
+        script.add(new Scripted(200, ok("end_turn", "spaet"), Map.of(), 300));
+        var future = c.send(new AnthropicClient.Request(PLAYER, "sys", List.of(), "hi"));
+        while (seen.isEmpty()) Thread.sleep(5);
+        c.shutdown(Duration.ofSeconds(5));
+        assertTrue(http.isTerminated(), "the HttpClient must be closed");
+        assertInstanceOf(ApiResult.Success.class, future.get(1, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void shutdownGivesUpAfterTheBoundAndCancelsTheRequest() throws Exception {
+        HttpClient http = HttpClient.newHttpClient();
+        AnthropicClient c =
+                new AnthropicClient(http, () -> settings, () -> key, "salt", warnings::add);
+        script.add(new Scripted(200, ok("end_turn", "viel zu spaet"), Map.of(), 3000));
+        var future = c.send(new AnthropicClient.Request(PLAYER, "sys", List.of(), "hi"));
+        while (seen.isEmpty()) Thread.sleep(5);
+        long t0 = System.nanoTime();
+        c.shutdown(Duration.ofMillis(200));
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        assertTrue(ms < 2000, "bounded wait, took " + ms + " ms");
+        assertInstanceOf(ApiResult.Failure.class, future.get(5, TimeUnit.SECONDS));
+    }
 }

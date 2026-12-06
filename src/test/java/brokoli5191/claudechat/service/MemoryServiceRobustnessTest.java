@@ -96,4 +96,12 @@ class MemoryServiceRobustnessTest {
             assertEquals(List.of(), reopened.load(max, 10));
         }
     }
+
+    @Test
+    void addDailyUsageAfterCloseNeitherThrowsNorHangs() throws Exception {
+        MemoryService s = service(dir.resolve("late-usage.db"));
+        s.close();
+        s.addDailyUsage("2026-12-05", new brokoli5191.claudechat.model.UsageRecord(1, 1, 0, 0, 0), 0.5)
+                .get(5, TimeUnit.SECONDS);
+    }
 }

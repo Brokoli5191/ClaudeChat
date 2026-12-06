@@ -11,6 +11,7 @@ import brokoli5191.claudechat.mood.MoodService;
 import brokoli5191.claudechat.service.ChatService;
 import brokoli5191.claudechat.service.DiagnosticsService;
 import brokoli5191.claudechat.service.MemoryService;
+import brokoli5191.claudechat.service.PlayerNames;
 import brokoli5191.claudechat.storage.SQLiteStorage;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -48,6 +49,7 @@ public final class ClaudeChatCommand {
     private final MemoryService memory;
     private final MoodService mood;
     private final DiagnosticsService diagnostics;
+    private final PlayerNames names;
 
     public ClaudeChatCommand(
             ClaudeChatPlugin plugin,
@@ -66,6 +68,25 @@ public final class ClaudeChatCommand {
         this.memory = memory;
         this.mood = mood;
         this.diagnostics = diagnostics;
+        this.names =
+                new PlayerNames(
+                        new PlayerNames.Source() {
+                            @Override
+                            public String online(UUID id) {
+                                Player p = Bukkit.getPlayer(id);
+                                return p != null ? p.getName() : null;
+                            }
+
+                            @Override
+                            public String cached(UUID id) {
+                                // Server profile cache only (no network). Runs on an async task,
+                                // never on the main thread, so no player data file is read there.
+                                var profile = Bukkit.createProfile(id);
+                                profile.completeFromCache();
+                                return profile.getName();
+                            }
+                        },
+                        r -> Bukkit.getScheduler().runTaskAsynchronously(plugin, r));
     }
 
     /** Hooks the command into the Paper command lifecycle. Call from onEnable. */
@@ -402,39 +423,45 @@ public final class ClaudeChatCommand {
     }
 
     private void mood(CommandSender sender) {
-        List<String> lines = new ArrayList<>();
-        lines.add("Laune-Zustände:");
         List<MoodService.PlayerState> states = mood.snapshot();
-        if (states.isEmpty()) lines.add("Niemand schmollt, keine offenen Weiterverweise, keine Cooldowns.");
-        for (var s : states) {
-            StringBuilder b = new StringBuilder(playerName(s.player())).append(": ");
-            List<String> parts = new ArrayList<>();
-            if (s.sulking()) {
-                parts.add("schmollt seit " + s.sulkMinutes() + " min (" + s.sulkAttempts() + " Versuche)");
-            }
-            if (s.redirected()) parts.add("nächste Anfrage wird beantwortet (Weiterverweis)");
-            if (s.refuseCooldownMinutesLeft() > 0) {
-                parts.add("Refuse-Cooldown noch " + s.refuseCooldownMinutesLeft() + " min");
-            }
-            lines.add(b.append(String.join(", ", parts)).toString());
-        }
-        StringBuilder modes = new StringBuilder("Modi heute: ");
-        boolean first = true;
-        for (Map.Entry<Mode, Integer> e : diagnostics.modesToday().entrySet()) {
-            if (!first) modes.append(", ");
-            first = false;
-            modes.append(e.getKey().name().toLowerCase(Locale.ROOT)).append(' ').append(e.getValue());
-        }
-        lines.add(modes.toString());
-        lines.add("Rollenausfälle heute: " + diagnostics.roleBreaksToday());
-        send(sender, lines.toArray(String[]::new));
-    }
-
-    private static String playerName(UUID id) {
-        Player online = Bukkit.getPlayer(id);
-        if (online != null) return online.getName();
-        String name = Bukkit.getOfflinePlayer(id).getName();
-        return name != null ? name : id.toString();
+        // Names are resolved off the main thread, the output goes through send() (main thread).
+        names.names(states.stream().map(MoodService.PlayerState::player).toList())
+                .thenAccept(
+                        resolved -> {
+                            List<String> lines = new ArrayList<>();
+                            lines.add("Laune-Zustände:");
+                            if (states.isEmpty()) {
+                                lines.add("Niemand schmollt, keine offenen Weiterverweise, keine Cooldowns.");
+                            }
+                            for (int i = 0; i < states.size(); i++) {
+                                var s = states.get(i);
+                                StringBuilder b = new StringBuilder(resolved.get(i)).append(": ");
+                                List<String> parts = new ArrayList<>();
+                                if (s.sulking()) {
+                                    parts.add(
+                                            "schmollt seit "
+                                                    + s.sulkMinutes()
+                                                    + " min ("
+                                                    + s.sulkAttempts()
+                                                    + " Versuche)");
+                                }
+                                if (s.redirected()) parts.add("nächste Anfrage wird beantwortet (Weiterverweis)");
+                                if (s.refuseCooldownMinutesLeft() > 0) {
+                                    parts.add("Refuse-Cooldown noch " + s.refuseCooldownMinutesLeft() + " min");
+                                }
+                                lines.add(b.append(String.join(", ", parts)).toString());
+                            }
+                            StringBuilder modes = new StringBuilder("Modi heute: ");
+                            boolean first = true;
+                            for (Map.Entry<Mode, Integer> e : diagnostics.modesToday().entrySet()) {
+                                if (!first) modes.append(", ");
+                                first = false;
+                                modes.append(e.getKey().name().toLowerCase(Locale.ROOT)).append(' ').append(e.getValue());
+                            }
+                            lines.add(modes.toString());
+                            lines.add("Rollenausfälle heute: " + diagnostics.roleBreaksToday());
+                            send(sender, lines.toArray(String[]::new));
+                        });
     }
 
     private void reload(CommandSender sender) {
@@ -479,11 +506,8 @@ public final class ClaudeChatCommand {
                                 + " ms, Max "
                                 + lat.stream().mapToLong(Long::longValue).max().orElse(0)
                                 + " ms";
-        List<String> inFlight =
-                limits.inFlightPlayers().stream().map(ClaudeChatCommand::playerName).toList();
-        memory.dbSizeBytes()
-                .thenAccept(
-                        size -> {
+        names.names(List.copyOf(limits.inFlightPlayers()))
+                .thenCombine(memory.dbSizeBytes(), (inFlight, size) -> {
                             List<String> lines = new ArrayList<>();
                             lines.add(
                                     "In-flight: "
@@ -500,6 +524,7 @@ public final class ClaudeChatCommand {
                                                     ? "unbekannt"
                                                     : String.format(Locale.ROOT, "%.1f KB", size / 1024.0)));
                             send(sender, lines.toArray(String[]::new));
+                            return null;
                         });
     }
 }

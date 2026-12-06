@@ -36,6 +36,8 @@ import net.kyori.adventure.text.format.TextDecoration;
  */
 public final class ChatService {
 
+    private static final String USE_PERMISSION = "claudechat.use";
+
     private static final String FALLBACK_REFUSAL = "na";
 
     private static final String FALLBACK_REDIRECT = "frag {alias}";
@@ -70,6 +72,11 @@ public final class ChatService {
     private final UsageService usage;
     private final DiagnosticsService diagnostics;
     private Output output;
+    /** Set by {@link #shutdown}: no more requests, no replies, nothing scheduled on the main thread. */
+    private volatile boolean closed;
+    /** API calls that were started and whose completion handler has not finished yet. */
+    private final Object pendingLock = new Object();
+    private int pendingApi;
     /** Players that already got a "still typing" line for their current in-flight request. */
     private final java.util.Set<UUID> typingShown = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -110,7 +117,10 @@ public final class ChatService {
         this.mood = mood;
         this.dispatcher =
                 new ReplyDispatcher(
-                        host::runLater,
+                        (task, ticks) -> {
+                            // After shutdown nothing may be scheduled any more (spec 8).
+                            if (!closed) host.runLater(task, ticks);
+                        },
                         host::isOnline,
                         this::send,
                         () -> config.get().output());
@@ -118,6 +128,7 @@ public final class ChatService {
 
     /** Safe to call from any thread, the work continues on the main thread. */
     public void handle(ClaudeRequest request) {
+        if (closed) return;
         // Snapshot now, before later chat lines arrive (also while hopping to the main thread).
         List<String> chat = request.channel() == Channel.PUBLIC ? context.snapshot() : List.of();
         if (host.isPrimaryThread()) {
@@ -138,9 +149,13 @@ public final class ChatService {
      * slot. The global slot is taken after the mood decision and only for modes that call the API.
      */
     private void handleOnMain(ClaudeRequest request, List<String> chat) {
+        if (closed) return;
         UUID id = request.playerId();
-        if (memory.isBlocked(id)) {
-            // Public chat is ignored silently, /msg gets a grey notice (spec 9).
+        // claudechat.use gates talking to Claude (fix-2, spec 9) and is checked here on the main
+        // thread, never in the async chat listener. Without it a player is treated exactly like a
+        // blocked one. Simulated players (console only) are granted it by BukkitChatHost.
+        if (memory.isBlocked(id) || !host.hasPermission(id, USE_PERMISSION)) {
+            // Public chat is ignored silently, /msg and /r get a grey notice (spec 9).
             if (request.channel() == Channel.PRIVATE) {
                 systemMessage(request, config.get().messages().blocked());
             }
@@ -263,6 +278,23 @@ public final class ChatService {
                                 request.channel(),
                                 request.text()));
         long[] started = {0};
+        beginApi();
+        try {
+            sendToApi(request, userTurn, decision, saved, release, releasePermit, started);
+        } catch (RuntimeException e) {
+            endApi();
+            throw e;
+        }
+    }
+
+    private void sendToApi(
+            ClaudeRequest request,
+            String userTurn,
+            MoodService.Decision decision,
+            MoodService.Checkpoint saved,
+            Runnable release,
+            Runnable releasePermit,
+            long[] started) {
         memory.history(request.playerId())
                 .thenCompose(
                         history -> {
@@ -277,21 +309,77 @@ public final class ChatService {
                         })
                 .whenComplete(
                         (result, error) -> {
-                            releasePermit.run();
-                            if (started[0] != 0 && result != null) {
-                                diagnostics.latency((System.nanoTime() - started[0]) / 1_000_000L);
-                            }
-                            double cost = 0.0;
-                            if (result instanceof ApiResult.Success ok) cost = usage.record(ok.usage());
-                            double booked = cost;
                             try {
-                                host.runMain(
-                                        () -> complete(request, decision, saved, result, error, booked, release));
-                            } catch (RuntimeException e) {
-                                // Plugin disabled meanwhile: nothing left to send.
-                                release.run();
+                                releasePermit.run();
+                                if (started[0] != 0 && result != null) {
+                                    diagnostics.latency((System.nanoTime() - started[0]) / 1_000_000L);
+                                }
+                                // The usage write runs on the calling thread and the SQLite
+                                // executor. It never waits for the main thread, so a request that
+                                // finishes during shutdown still lands in daily_usage.
+                                double cost = 0.0;
+                                if (result instanceof ApiResult.Success ok) {
+                                    try {
+                                        cost = usage.record(ok.usage());
+                                    } catch (RuntimeException e) {
+                                        log.warning("Could not book the usage: " + e);
+                                    }
+                                }
+                                double booked = cost;
+                                if (closed) {
+                                    // Shut down meanwhile: the reply is dropped (spec 8).
+                                    release.run();
+                                    return;
+                                }
+                                try {
+                                    host.runMain(
+                                            () ->
+                                                    complete(
+                                                            request, decision, saved, result, error, booked, release));
+                                } catch (RuntimeException e) {
+                                    // Plugin disabled meanwhile: nothing left to send.
+                                    release.run();
+                                }
+                            } finally {
+                                endApi();
                             }
                         });
+    }
+
+    private void beginApi() {
+        synchronized (pendingLock) {
+            pendingApi++;
+        }
+    }
+
+    private void endApi() {
+        synchronized (pendingLock) {
+            pendingApi--;
+            pendingLock.notifyAll();
+        }
+    }
+
+    /**
+     * Called from onDisable (main thread) before the HTTP client and the database are closed. From
+     * now on requests are dropped, no reply is sent and nothing is scheduled. Waits up to
+     * {@code wait} for API calls that are still running, so that their cost reaches the usage
+     * store while the database is still open.
+     */
+    public void shutdown(java.time.Duration wait) {
+        closed = true;
+        long deadline = System.nanoTime() + Math.max(0L, wait.toNanos());
+        synchronized (pendingLock) {
+            while (pendingApi > 0) {
+                long left = deadline - System.nanoTime();
+                if (left <= 0) return;
+                try {
+                    pendingLock.wait(Math.max(1L, left / 1_000_000L), (int) (left % 1_000_000L));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
     }
 
     private void logRequest(
@@ -424,6 +512,7 @@ public final class ChatService {
 
     /** Operational notice, grey, only to the requesting player (spec 2.4). */
     private void systemMessage(ClaudeRequest request, String text) {
+        if (closed) return;
         Runnable send =
                 () -> host.send(request.playerId(), Component.text(text, NamedTextColor.GRAY));
         if (host.isPrimaryThread()) {
@@ -462,6 +551,10 @@ public final class ChatService {
             boolean remember,
             Runnable onDone,
             boolean droppable) {
+        if (closed) {
+            if (onDone != null) onDone.run();
+            return;
+        }
         Output out = output();
         List<String> lines = out.splitter().split(raw);
         // Spec 6.1: the stored assistant part is the lines before the humanizer.
@@ -469,7 +562,9 @@ public final class ChatService {
             memory.record(
                     request.playerId(), request.playerName(), request.text(), String.join("\n", lines));
         }
-        if (!host.isOnline(request.playerId())) {
+        // A public answer goes to everybody, so it is still sent when the asker logged out during
+        // the call. A whisper has nobody to go to (fix-2).
+        if (request.channel() == Channel.PRIVATE && !host.isOnline(request.playerId())) {
             if (onDone != null) onDone.run();
             return;
         }
@@ -494,6 +589,7 @@ public final class ChatService {
 
     /** Sends one finished line. Called by the dispatcher on the main thread. */
     private void send(ReplyDispatcher.Reply reply, String line) {
+        if (closed) return;
         Output out = output();
         Component bot = Component.text(out.config().botName());
         Component message = formatter.format(line);
