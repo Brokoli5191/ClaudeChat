@@ -85,3 +85,11 @@ Orchestrator decisions: Sonnet 5.5 rejects `thinking: {type: "disabled"}` with a
 - [x] Release v0.4.0 with ClaudeChat-0.4.0.jar (run 47686707310 green on first attempt, sha256 f2cf14d1…979620c6a57)
 - [x] E2E with the released jar on a fresh Paper 26.3 server: 2x 81/81, no brokoli5191 stack frames
 - [x] Upgrade test 0.3.0 -> 0.4.0 on a real server (custom chat-format.public, custom persona.md, model/pricing still Haiku defaults, empty knowledge.md): config-version 3 -> 4, bak-v3 written, model/pricing -> Sonnet 5.5, system-prompt v4, persona.md replaced with persona.md.bak-v3 named in the log, knowledge.md and redirects.txt replaced, custom chat-format.public kept, Haiku comment block present, second start changes nothing
+
+## fix-7 (0.4.1)
+
+Scope: (1) persona.md = user's version 853ebf4 plus three v4 parts (indented example lines instead of " / ", insult sentence, web search sentence), user's version wins on every conflict, (2) core prompt name line becomes "- Address players by name only when it makes sense.", (3) chat-format.public default "&c&l[ᴀɪ] &7{name} &7» &f{message}" (U+1D00 U+026A), config read and written as UTF-8, (4) repetition guard: lines with at most 2 words never trigger a retry, a retry answering <<skip>> sends the original, lines enter the record only when actually sent, test that the REFUSE/REDIRECT flag is consumed after a retry, (5) migration 4->5 (config-version 5): persona.md always replaced (old one as persona.md.bak-v4), chat-format.public always replaced (old value in the config backup and the log), core prompt line replaced if the prompt is still the v4 default.
+
+Orchestrator decisions: persona merge keeps the user's sentences ("Sprüche nimmst du locker ...", "Weißt du es nicht, sag das.") and inserts the two v4 sentences next to them; v4's insult examples ("fick dich", "bist du dumm") are not taken (not in the list, the user's "du bist so ein noob" stays). persona.md.bak-v4 is written whenever 4->5 replaces persona.md, also when it was the unchanged v4 default (user's wording "die alte als persona.md.bak-v4").
+
+- [x] persona.md merged by orchestrator from 853ebf4 (sha256 3ab6fe2e…), no " / " left; core prompt v5 in scratchpad (sha256 554953d1…)
