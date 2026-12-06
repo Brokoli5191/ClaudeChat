@@ -84,7 +84,7 @@ class ConfigMigrationTest {
         assertFalse(y.contains("mood.sulk-timeout-minutes"));
         assertEquals(60, y.getInt("conversation.window-seconds"));
         assertEquals(8, y.getInt("conversation.max-turns"));
-        assertEquals(2, y.getInt("config-version"));
+        assertEquals(3, y.getInt("config-version"));
         assertEquals(v2.get("redirect.targets"), y.get("redirect.targets"));
 
         // Backup of the user's file, byte for byte.
@@ -216,5 +216,118 @@ class ConfigMigrationTest {
         assertArrayEquals(cfg, Files.readAllBytes(dir.resolve("config.yml")));
         // The migrated file loads to the same config as the bundled default plus the custom format.
         assertEquals(0.04, second.state().config().humanize().typoChance());
+    }
+
+    // ---- step 2 to 3 ----------------------------------------------------------------------
+
+    private void installV2() throws Exception {
+        Files.write(dir.resolve("config.yml"), bytes("migration/v2/config.yml"));
+        for (String t : TEXT) Files.write(dir.resolve(t), bytes("migration/v2/" + t));
+    }
+
+    @Test
+    void theShippedV2FilesAreTheRelease021Defaults() throws Exception {
+        for (String t : List.of("knowledge.md", "refusals.txt", "redirects.txt")) {
+            assertArrayEquals(bytes(t), bytes("migration/v2/" + t), t);
+        }
+        assertFalse(java.util.Arrays.equals(bytes("persona.md"), bytes("migration/v2/persona.md")));
+        assertEquals(2, YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(
+                res("migration/v2/config.yml"), StandardCharsets.UTF_8)).getInt("config-version"));
+        assertEquals(3, YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(
+                res("config.yml"), StandardCharsets.UTF_8)).getInt("config-version"));
+    }
+
+    @Test
+    void aV2ConfigKeepsCustomValuesAndGetsTheNewSystemPrompt() throws Exception {
+        installV2();
+        Path f = dir.resolve("config.yml");
+        String old = "public: \"&7[&cAI&7] &f{name}&7: &f{message}\"";
+        assertTrue(Files.readString(f).contains(old));
+        Files.writeString(f, Files.readString(f).replace(old, "public: \"&6<{name}> &f{message}\""));
+
+        ConfigMigration.Result r = migrate();
+        YamlConfiguration y = config();
+        YamlConfiguration v3 = YamlConfiguration.loadConfiguration(
+                new java.io.InputStreamReader(res("config.yml"), StandardCharsets.UTF_8));
+        assertEquals("&6<{name}> &f{message}", y.getString("chat-format.public"));
+        assertEquals(v3.getString("system-prompt"), y.getString("system-prompt"));
+        assertTrue(y.getString("system-prompt").contains("Numbers as digits"));
+        assertEquals(3, y.getInt("config-version"));
+        assertTrue(Files.exists(dir.resolve("config.yml.bak-v2")));
+        assertFalse(Files.exists(dir.resolve("config.yml.bak-v1")));
+        assertTrue(Files.readString(dir.resolve("config.yml.bak-v2")).contains("&6<{name}>"));
+        String summary = String.join("\n", r.infos());
+        assertTrue(summary.contains("version 2 to 3"), summary);
+        assertTrue(summary.contains("Set to the new defaults: system-prompt"), summary);
+        assertTrue(summary.contains("Kept your own values: chat-format.public"), summary);
+    }
+
+    @Test
+    void aCustomSystemPromptSurvivesTheV2Step() throws Exception {
+        installV2();
+        Path f = dir.resolve("config.yml");
+        YamlConfiguration y = YamlConfiguration.loadConfiguration(f.toFile());
+        y.set("system-prompt", "mein prompt");
+        y.save(f.toFile());
+        migrate();
+        assertEquals("mein prompt", config().getString("system-prompt"));
+    }
+
+    @Test
+    void anUnchangedV2PersonaIsReplacedAndAChangedOneIsKeptWithAWarning() throws Exception {
+        installV2();
+        ConfigMigration.Result r = migrate();
+        assertArrayEquals(bytes("persona.md"), Files.readAllBytes(dir.resolve("persona.md")));
+        assertTrue(String.join("\n", r.infos()).contains("persona.md: replaced"));
+        assertTrue(r.warnings().isEmpty());
+
+        Path other = Files.createTempDirectory(dir, "o");
+        Files.write(other.resolve("config.yml"), bytes("migration/v2/config.yml"));
+        for (String t : TEXT) Files.write(other.resolve(t), bytes("migration/v2/" + t));
+        Files.writeString(other.resolve("persona.md"), "mein eigener text\n");
+        ConfigMigration.Result r2 = ConfigMigration.migrate(other, ConfigMigrationTest::res);
+        assertEquals("mein eigener text\n", Files.readString(other.resolve("persona.md")));
+        assertEquals(1, r2.warnings().size(), r2.warnings().toString());
+        assertTrue(r2.warnings().get(0).startsWith("persona.md: the default changed"));
+    }
+
+    @Test
+    void aV1ConfigGoesThroughBothStepsInOneLoad() throws Exception {
+        customFormat();
+        Files.writeString(dir.resolve("persona.md"), "mein eigener text\n");
+        ConfigMigration.Result r = migrate();
+        YamlConfiguration y = config();
+        assertEquals(3, y.getInt("config-version"));
+        assertEquals("&6<{name}> &f{message}", y.getString("chat-format.public"));
+        assertTrue(y.getString("system-prompt").contains("Numbers as digits"));
+        assertTrue(Files.exists(dir.resolve("config.yml.bak-v1")));
+        assertTrue(Files.exists(dir.resolve("config.yml.bak-v2")));
+        String summary = String.join("\n", r.infos());
+        assertTrue(summary.contains("version 1 to 2") && summary.contains("version 2 to 3"), summary);
+        assertEquals("mein eigener text\n", Files.readString(dir.resolve("persona.md")));
+        assertEquals(1, r.warnings().size(), "one warning although two steps met the file");
+    }
+
+    @Test
+    void anUnchangedV1PersonaEndsUpAsTheV3Persona() throws Exception {
+        migrate();
+        assertArrayEquals(bytes("persona.md"), Files.readAllBytes(dir.resolve("persona.md")));
+    }
+
+    @Test
+    void aSecondLoadOfAV2ConfigChangesNothing() throws Exception {
+        installV2();
+        migrate();
+        List<String> names = new java.util.ArrayList<>(TEXT);
+        names.add("config.yml");
+        names.add("config.yml.bak-v2");
+        List<byte[]> before = new java.util.ArrayList<>();
+        for (String n : names) before.add(Files.readAllBytes(dir.resolve(n)));
+        ConfigMigration.Result again = migrate();
+        assertTrue(again.infos().isEmpty());
+        assertTrue(again.warnings().isEmpty());
+        for (int i = 0; i < names.size(); i++) {
+            assertArrayEquals(before.get(i), Files.readAllBytes(dir.resolve(names.get(i))), names.get(i));
+        }
     }
 }

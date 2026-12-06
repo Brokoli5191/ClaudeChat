@@ -86,3 +86,37 @@ Der Nutzer hat entschieden: Die Migration wird gebaut (ersetzt die frühere Vorg
 - Drei Schichten: `MemoryService.record` speichert kein Paar mit leerem oder Leerraum-Teil (Debug-Zeile), `PromptBuilder.fitHistory` lässt solche Paare ganz weg, und ein Cleanup beim Start löscht vorhandene. Der Cleanup nutzt `PRAGMA user_version` (es gab keinen allgemeinen Migrationsmechanismus, nur die `outcome`-Spalte per `table_info`), läuft einmal pro Datenbank (0 auf 1) auf dem SQLite-Thread und loggt die Anzahl, wenn sie größer als 0 ist.
 - `AnthropicClient` überspringt leere Paare schon seit früher. Der Test über den ganzen Pfad (history.db, Memory, PromptBuilder, Request-Body am Mock) sichert das Ergebnis, ist aber wegen dieser letzten Schicht auf altem Code nicht rot.
 
+
+## fix-5 / Spec 7: nach einer Websuche zählt nur der Text nach dem letzten Such-Block
+
+Enthält die Antwort einen `server_tool_use`- oder `web_search_tool_result`-Block, zählen nur die `text`-Blöcke nach dem letzten solchen Block. Text davor und dazwischen ("ich schau kurz nach welche version aktuell die neueste ist.") wird verworfen. Echter Fall aus dem Servertest: "ich schau kurz nach welche version aktuell die neueste ist.claude: java 26.3 ist die neueste".
+
+## fix-5 / Spec 7: Textblöcke werden mit Zeilenumbruch verbunden, außer an Citation-Grenzen (Orchestrator-Entscheidung)
+
+Das weicht von der wörtlichen Vorgabe des Nutzers ("immer ein Zeilenumbruch") ab, aus diesem Grund: Die API zerlegt einen Satz an Citation-Grenzen in mehrere `text`-Blöcke. Citations sind bei der Websuche immer an. Das Beispiel aus der offiziellen Doku liefert nach dem Suchergebnis `"Based on the search results, "` und danach `"Claude Shannon was born on April 30, 1916, ..."` mit `citations`. Ein Zeilenumbruch dazwischen würde einen Satz in zwei Chatnachrichten reißen.
+
+- Regel: Zwei benachbarte Textblöcke werden genau so aneinandergehängt, wie sie kamen, wenn einer von beiden ein nicht leeres `citations`-Feld hat. Jede andere Grenze bekommt `\n`. Textblöcke werden sonst nie direkt verklebt (auch ohne Websuche nicht).
+- Eigene Entscheidung: Gilt für "benachbart" nach dem Verwerfen der Blöcke vor dem letzten Such-Block, andere Blocktypen (zum Beispiel `thinking`) dazwischen ändern die Nachbarschaft nicht.
+
+## fix-5 / Spec 2.1: `claude:` mitten in der Zeile
+
+`OutputSplitter` teilt eine Zeile zusätzlich an jedem `claude:` mitten in der Zeile und entfernt es: ohne Beachtung der Groß- und Kleinschreibung, nur wenn davor kein Buchstabe, keine Ziffer und kein `_` steht. Leere Teile entfallen, auf jeden Teil wirkt die Präfix-Entfernung, alles vor `max-lines`. Das ist ein Netz für verklebte Blöcke. Eigene Entscheidung: Die Präfix-Entfernung am Zeilenanfang läuft zuerst auf der ganzen Zeile (sonst bliebe von "[AI] claude: hi" ein "[AI]" übrig), dann wird geteilt.
+
+## fix-5 / Spec 4: römische Verzauberungsstufen im Humanizer
+
+- `ii`, `iii`, `iv` werden überall zu 2, 3, 4 (ganze Tokens, Grenze: kein Buchstabe, keine Ziffer, kein `_` davor oder danach, wie bei der Trigger-Regex). `i`, `v`, `x` werden nur direkt nach einem Verzauberungsnamen zu 1, 5, 10 (genau ein Leerzeichen, mehrteilige Namen). Läuft vor dem Kleinschreiben, nur auf Modellausgabe-Zeilen im Humanizer. Eigene Entscheidung: Ist `humanize.enabled: false`, findet auch die Umwandlung nicht statt, weil sie Teil des Humanizers ist.
+- Namensliste in `EnchantmentNames`. Englisch: alle `enchantment.minecraft.*`-Werte der `en_us.json` im Paper-26.3-Jar, 44 Schlüssel, 43 verschiedene Namen ("Sweeping Edge" hat zwei Schlüssel). Die beiden Flüche (Binding, Vanishing) sind ausgenommen, sie haben keine Stufen: 41 Namen. Die Einstufer ohne Stufe (zum Beispiel Mending) bleiben drin, schaden nicht.
+- Deutsch: **ungeprüft**, aus dem Gedächtnis geschrieben (41 Namen), weil `de_de.json` nicht erreichbar ist (`resources.download.minecraft.net` ist nicht freigegeben). Im Testplan steht ein Punkt, die Liste in einem deutschen Client zu prüfen. Unsichere Kandidaten: "Vorstoß" (Lunge), "Schusssicher", "Nemesis der Gliederfüßer", "Schnelles Schleichen".
+
+## fix-5 / Spec 3.5: Skip schließt das Fenster nicht mehr
+
+- Ein `<<skip>>` schließt das Fenster nicht und verlängert es nicht (der Ablauf bleibt), zählt aber als Zug gegen `max-turns`. Der zweite Skip in Folge schließt es. Eine gesendete Antwort setzt den Zähler zurück und verlängert wie bisher. Rest unverändert: nichts gesendet, kein Paar, Ergebnis `skip`, Kosten erfasst, Flag bleibt.
+- Grund aus dem Servertest: "krass" wurde zu Recht übergangen, die Frage direkt danach aber auch, weil der Skip das Fenster geschlossen hatte.
+- Eigene Entscheidung: Der Skip-Zähler gehört zum Fenster (Feld in `ConversationWindows`), `open` startet mit 0.
+
+## fix-5 / Spec 5.1 und 11: neuer Kernprompt, `config-version` 3
+
+- Der Default-`system-prompt` in `config.yml` und Spec 5.1 ist der gelieferte Text (sha256 `3ae02f97...`), die Golden-Datei `src/test/resources/kernprompt.txt` ist angepasst. Neu: Zahlen als Ziffern (auch Stufen), keine Namensansprache, die Suche nie ankündigen, bei Unsicherheit "sag, dass du es nicht weißt" statt "kp", bei CONTINUE reine Reaktionen wie "krass" überspringen. `persona.md` ist schon im Commit davor ausgetauscht.
+- Migrationsschritt 2→3 nach dem Muster von 1→2, jetzt als gemeinsame Methode `upgrade(from, oldPrefix, newPrefix)`. Die Defaults von 0.2.x liegen unter `migration/v2/` (Kopien aus Release 0.2.1, `git show c1f777f:...`, 0.2.0 ist identisch). `migration/v1/` bleibt unverändert.
+- Eigene Entscheidung: Schritt 1→2 hat bisher den mitgelieferten Default als Ziel benutzt. Weil das jetzt der v3-Stand ist, ist das Ziel von 1→2 der v2-Default (`migration/v2/`), sonst würde die Persona von 1→2 schon die v3-Persona bekommen und 2→3 nichts mehr tun. So geht eine 0.1.3-Installation durch beide Stufen, mit zwei Sicherungen (`bak-v1`, `bak-v2`).
+- Eigene Entscheidung: Warnungen werden pro Migrationslauf entdoppelt, weil eine eigene `persona.md` sonst von beiden Stufen die gleiche Warnung bekäme.

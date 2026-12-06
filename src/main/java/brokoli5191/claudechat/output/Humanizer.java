@@ -38,7 +38,7 @@ public final class Humanizer {
 
     public String humanize(String line) {
         if (!cfg.enabled() || line == null || line.isEmpty()) return line;
-        String s = line;
+        String s = RomanLevels.convert(line);
         if (random.nextDouble() < cfg.lowercaseChance() && !isShout(s)) {
             s = s.toLowerCase(Locale.ROOT);
         }

@@ -105,4 +105,48 @@ class ConversationWindowsTest {
         }
         assertTrue(w.isOpen(P));
     }
+
+    @Test
+    void aSkipKeepsTheDeadlineAndCountsAsATurn() {
+        w.open(P);
+        clock.now = clock.now.plusSeconds(30);
+        assertTrue(w.beginContinue(P));
+        w.skip(P);
+        assertTrue(w.isOpen(P));
+        assertEquals(30, w.snapshot().get(0).secondsLeft(), "timer not extended");
+        assertEquals(1, w.snapshot().get(0).turns());
+        clock.now = clock.now.plusSeconds(30);
+        assertFalse(w.isOpen(P), "the old deadline still applies");
+    }
+
+    @Test
+    void skipsUseUpMaxTurns() {
+        cfg = new PluginConfig.Conversation(60, 2);
+        w.open(P);
+        assertTrue(w.beginContinue(P));
+        w.skip(P);
+        assertTrue(w.beginContinue(P));
+        w.extend(P); // an answer: no second skip in a row, but the turns are used up
+        assertFalse(w.isOpen(P));
+    }
+
+    @Test
+    void twoSkipsInARowCloseAnAnswerInBetweenResets() {
+        cfg = new PluginConfig.Conversation(60, 10);
+        w.open(P);
+        assertTrue(w.beginContinue(P));
+        w.skip(P);
+        assertTrue(w.beginContinue(P));
+        w.skip(P);
+        assertFalse(w.isOpen(P));
+
+        w.open(P);
+        assertTrue(w.beginContinue(P));
+        w.skip(P);
+        assertTrue(w.beginContinue(P));
+        w.extend(P);
+        assertTrue(w.beginContinue(P));
+        w.skip(P);
+        assertTrue(w.isOpen(P));
+    }
 }

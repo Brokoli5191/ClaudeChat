@@ -41,21 +41,44 @@ public final class ResponseParser {
         return new ApiResult.Failure(ApiResult.Kind.BAD_RESPONSE, detail, requestId);
     }
 
-    /** Only text blocks, selected by type. Everything else is dropped. */
-    private static String joinText(JsonObject root) {
-        StringBuilder sb = new StringBuilder();
+    /**
+     * Only text blocks, selected by type. With web search, only the text after the last search
+     * block counts: what the model wrote before or between the tool calls ("ich schau kurz nach")
+     * is not the answer. Adjacent text blocks are joined with a newline, except at a citation
+     * boundary: the API splits one sentence into several blocks there, and a block with
+     * {@code citations} continues its neighbour exactly as delivered.
+     */
+    static String joinText(JsonObject root) {
         JsonElement content = root.get("content");
         if (content == null || !content.isJsonArray()) return "";
         JsonArray blocks = content.getAsJsonArray();
-        for (JsonElement e : blocks) {
-            if (!e.isJsonObject()) continue;
-            JsonObject block = e.getAsJsonObject();
-            if ("text".equals(string(block, "type"))) {
-                String t = string(block, "text");
-                if (t != null) sb.append(t);
-            }
+        int start = 0;
+        for (int i = 0; i < blocks.size(); i++) {
+            if (!blocks.get(i).isJsonObject()) continue;
+            String type = string(blocks.get(i).getAsJsonObject(), "type");
+            if ("server_tool_use".equals(type) || "web_search_tool_result".equals(type)) start = i + 1;
+        }
+        StringBuilder sb = new StringBuilder();
+        boolean prevCited = false;
+        boolean first = true;
+        for (int i = start; i < blocks.size(); i++) {
+            if (!blocks.get(i).isJsonObject()) continue;
+            JsonObject block = blocks.get(i).getAsJsonObject();
+            if (!"text".equals(string(block, "type"))) continue;
+            String t = string(block, "text");
+            if (t == null) continue;
+            boolean cited = hasCitations(block);
+            if (!first && !prevCited && !cited) sb.append('\n');
+            sb.append(t);
+            prevCited = cited;
+            first = false;
         }
         return sb.toString();
+    }
+
+    private static boolean hasCitations(JsonObject block) {
+        JsonElement c = block.get("citations");
+        return c != null && c.isJsonArray() && !c.getAsJsonArray().isEmpty();
     }
 
     /** A reply cut off by max_tokens ends mid-line unless it ends with a newline. */

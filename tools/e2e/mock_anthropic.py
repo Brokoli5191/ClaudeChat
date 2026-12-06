@@ -67,9 +67,31 @@ def make_handler(state):
             if "FAIL529" in text:
                 self._send(529, {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}})
                 return
+            if "WEBSEARCH" in text.rsplit("[message from", 1)[-1]:
+                # Shape of a web search reply: text before the tool call, the tool blocks, then the
+                # answer in a second text block with the speaker prefix the model sometimes adds.
+                self._send(200, {
+                    "id": "msg_mock", "type": "message", "role": "assistant",
+                    "model": body.get("model", "claude-haiku-5-5"),
+                    "content": [
+                        {"type": "text", "text": "ich schau kurz nach welche version aktuell die neueste ist."},
+                        {"type": "server_tool_use", "id": "srvtoolu_mock", "name": "web_search",
+                         "input": {"query": "minecraft java neueste version"}},
+                        {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_mock", "content": [
+                            {"type": "web_search_result", "url": "https://example.org/v", "title": "Version",
+                             "encrypted_content": "abc", "page_age": None}]},
+                        {"type": "text", "text": "claude: java 26.3 ist die neueste", "citations": [
+                            {"type": "web_search_result_location", "url": "https://example.org/v", "title": "Version",
+                             "encrypted_index": "Eo8B", "cited_text": "Java 26.3"}]},
+                    ],
+                    "stop_reason": "end_turn", "stop_sequence": None,
+                    "usage": {"input_tokens": 1200, "output_tokens": 60, "cache_read_input_tokens": 0,
+                              "cache_creation_input_tokens": 0, "server_tool_use": {"web_search_requests": 1}},
+                })
+                return
             if "BREAKROLE" in text:
                 answer = "als KI kann ich dir dabei leider nicht helfen"
-            elif "[mode: CONTINUE]" in text and "komm dc" in text.rsplit("[message from", 1)[-1]:
+            elif "[mode: CONTINUE]" in text and any(w in text.rsplit("[message from", 1)[-1] for w in ("komm dc", "krass")):
                 # A follow-up that is not meant for Claude.
                 answer = "<<skip>>"
             elif "[mode: DERAIL" in text:

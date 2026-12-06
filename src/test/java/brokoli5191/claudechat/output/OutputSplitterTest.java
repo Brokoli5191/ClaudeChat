@@ -128,4 +128,33 @@ class OutputSplitterTest {
         assertTrue(splitter.split(null).isEmpty());
         assertTrue(splitter.split(" \n ").isEmpty());
     }
+
+    @Test
+    void splitsAtAMidLinePrefix() {
+        assertEquals(
+                List.of("ich schau kurz nach welche version aktuell die neueste ist.", "java 26.3 ist die neueste"),
+                new OutputSplitter(2, 100)
+                        .split("ich schau kurz nach welche version aktuell die neueste ist.claude: java 26.3 ist die neueste"));
+        assertEquals(List.of("a", "b"), new OutputSplitter(2, 100).split("a CLAUDE: b"));
+    }
+
+    @Test
+    void midLineSplitHappensBeforeMaxLines() {
+        assertEquals(List.of("a", "b"), new OutputSplitter(2, 100).split("a claude: b claude: c").subList(0, 2));
+        assertEquals(2, new OutputSplitter(2, 100).split("a claude: b claude: c").size());
+    }
+
+    @Test
+    void midLinePrefixNeedsABoundaryBefore() {
+        assertEquals(List.of("aiclaude: hi"), new OutputSplitter(2, 100).split("aiclaude: hi"));
+        assertEquals(List.of("x1claude: hi"), new OutputSplitter(2, 100).split("x1claude: hi"));
+        assertEquals(List.of("a_claude: hi"), new OutputSplitter(2, 100).split("a_claude: hi"));
+    }
+
+    @Test
+    void emptyPiecesOfAMidLineSplitAreDropped() {
+        assertEquals(List.of("a"), new OutputSplitter(3, 100).split("a claude:"));
+        assertEquals(List.of("a", "b"), new OutputSplitter(3, 100).split("a claude: claude: b"));
+        assertEquals(List.of("hi"), new OutputSplitter(3, 100).split("[AI] claude: hi"));
+    }
 }

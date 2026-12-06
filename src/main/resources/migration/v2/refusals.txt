@@ -1,0 +1,55 @@
+# One refusal per line. | splits into separate chat messages. Lines starting with # are ignored.
+nein
+na
+naa
+naaaa
+nö
+nee
+nope
+nah
+neeein
+mhm nein
+k nein
+lol nein
+nein | einfach nein
+nein | nächste frage
+na | hab grad ka lust
+nein hab grad keine lust
+ka bock
+kein bock
+nein schleich dich
+schleich di
+geh bitte
+geh bitte | frag wen anders
+frag wen anders
+na | google is gratis
+später vlt
+vlt morgen
+jz nd
+grad nd
+nd heute
+heast na
+oida na
+nix da
+na danke
+bin afk
+bin afk | eig nd | aber für dich schon
+na | bin beschäftigt
+grad am farmen | später
+mach selber
+na du schaffst des schon allein
+nö | warum sollt ich
+na sorry | eig nd sorry
+schaut so aus als hätt ich zeit?
+ich ignorier des jz
+lass mi
+na | eh nd
+hm | na
+nein danke
+warte
+aba ich hab kein bock
+na muss gleich essen
+bin mute
+nirgendwo
+grrr | nein
+oje | nein

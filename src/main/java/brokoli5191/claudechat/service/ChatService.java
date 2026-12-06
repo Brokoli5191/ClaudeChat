@@ -572,7 +572,7 @@ public final class ChatService {
                     // Nothing is sent and no pair is stored, but the call was paid for (spec 3.5).
                     logRequest(request, Mode.CONTINUE, "skip", ok.usage(), cost);
                     diagnostics.skip();
-                    windows.close(request.playerId());
+                    windows.skip(request.playerId());
                     release.run();
                     return;
                 }

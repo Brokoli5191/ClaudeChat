@@ -19,8 +19,11 @@ public final class ConversationWindows {
 
     private static final int PRUNE_THRESHOLD = 64;
 
+    /** This many skips in a row end the conversation. */
+    static final int MAX_CONSECUTIVE_SKIPS = 2;
+
     /** Immutable, replaced as a whole. */
-    private record Window(long expiresAtMillis, int turns) {}
+    private record Window(long expiresAtMillis, int turns, int skips) {}
 
     /** One open window for {@code /claudechat mood} and {@code /claudechat debug}. */
     public record State(UUID player, int turns, int maxTurns, long secondsLeft) {}
@@ -56,7 +59,7 @@ public final class ConversationWindows {
         PluginConfig.Conversation c = config.get();
         if (!enabled(c)) return;
         long now = clock.millis();
-        windows.put(player, new Window(now + c.windowSeconds() * 1000L, 0));
+        windows.put(player, new Window(now + c.windowSeconds() * 1000L, 0, 0));
         if (windows.size() > PRUNE_THRESHOLD) {
             windows.values().removeIf(w -> now >= w.expiresAtMillis());
         }
@@ -68,7 +71,7 @@ public final class ConversationWindows {
      */
     public boolean beginContinue(UUID player) {
         if (!isOpen(player)) return false;
-        windows.computeIfPresent(player, (id, w) -> new Window(w.expiresAtMillis(), w.turns() + 1));
+        windows.computeIfPresent(player, (id, w) -> new Window(w.expiresAtMillis(), w.turns() + 1, w.skips()));
         return true;
     }
 
@@ -88,7 +91,21 @@ public final class ConversationWindows {
                 (id, w) ->
                         w.turns() >= c.maxTurns()
                                 ? null
-                                : new Window(now + c.windowSeconds() * 1000L, w.turns()));
+                                : new Window(now + c.windowSeconds() * 1000L, w.turns(), 0));
+    }
+
+    /**
+     * A CONTINUE message was answered with {@code <<skip>>}: the deadline stays as it is and the
+     * turn stays counted (by {@link #beginContinue}). The second skip in a row closes the window;
+     * {@link #extend} (a real reply) resets the count.
+     */
+    public void skip(UUID player) {
+        windows.computeIfPresent(
+                player,
+                (id, w) ->
+                        w.skips() + 1 >= MAX_CONSECUTIVE_SKIPS
+                                ? null
+                                : new Window(w.expiresAtMillis(), w.turns(), w.skips() + 1));
     }
 
     public void close(UUID player) {

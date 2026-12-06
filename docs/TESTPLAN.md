@@ -143,3 +143,18 @@ Automatisch geprüft: `ChatServiceTest` (Gesprächsfenster, REFUSE mit Folgeanfr
 - [ ] Update einer echten 0.1.3-Installation: Jar tauschen, Server starten. Im Log steht einmal die Zusammenfassung ("Upgraded config.yml from version 1 to 2 ..."), `config.yml.bak-v1` liegt daneben, `config.yml` hat `config-version: 2`, die neuen Defaults (`output.max-lines: 2`, `typo-chance: 0.04`, `conversation:`), und ein eigenes `chat-format.public` ist unverändert.
 - [ ] Dabei: eine unveränderte alte `persona.md` ist durch die neue ersetzt. Eine selbst geänderte bleibt, im Log steht eine Warnung.
 - [ ] Zweiter Start und `/claudechat reload` danach: keine weitere Migrationsmeldung, keine Datei ändert sich.
+
+## Fix 5 (0.3.0): Websuche, römische Stufen, Skip, neuer Prompt
+
+Automatisch geprüft: `AnthropicClientTest` (Websuche-Antworten, Textblöcke), `OutputSplitterTest` (Präfix mitten in der Zeile), `HumanizerTest` (römische Stufen), `ConversationWindowsTest` und `ChatServiceTest` (Skip), `ConfigMigrationTest` (Schritt 2→3), `PluginConfigTest` (Kernprompt gegen die Golden-Datei) und `tools/e2e/run_e2e.py` (Skip-Folge, Websuche-Antwort). Offen sind die Punkte mit echtem Client und echtem Key.
+
+- [ ] Eine Frage, die eine Websuche auslöst ("claude welche minecraft version ist aktuell die neueste"): im Chat steht nur die Antwort, nie ein Satz wie "ich schau kurz nach" davor, und nie ein "claude:" mitten in der Zeile.
+- [ ] Dieselbe Websuche: Die Antwort ist nicht in zwei Zeilen mitten im Satz zerrissen (Citation-Grenzen).
+- [ ] "claude welche verzauberung gibt mehr drops" bzw. eine Frage, die "fortune" nahelegt: Claude schreibt "fortune 3", nie "fortune iii".
+- [ ] UNGEPRÜFT: Die deutschen Verzauberungsnamen in `EnchantmentNames.GERMAN_UNVERIFIED` stammen aus dem Gedächtnis (`de_de.json` war nicht erreichbar). In einem deutschen Client die Namen im Amboss/Zauberbuch ansehen und mit der Liste vergleichen (besonders "Vorstoß" für Lunge, "Schusssicher", "Nemesis der Gliederfüßer", "Schnelles Schleichen"). Abweichungen in der Liste korrigieren.
+- [ ] Gespräch: "claude erklär mir das nether portal", dann "krass": Claude bleibt still, das Fenster bleibt offen. Danach direkt eine Frage ohne "claude": Claude antwortet.
+- [ ] Zwei Reaktionen in Folge ("krass", "lol") ohne Antwort dazwischen: Das Fenster ist zu, die nächste Nachricht ohne "claude" bekommt keine Antwort.
+- [ ] Update einer echten 0.2.1-Installation: Jar tauschen, Server starten. Im Log steht einmal "Upgraded config.yml from version 2 to 3", `config.yml.bak-v2` liegt daneben, `config-version: 3`, `system-prompt` ist der neue Text, ein eigenes `chat-format.public` bleibt. Eine unveränderte `persona.md` ist ersetzt, eine geänderte bleibt mit Warnung.
+- [ ] Update einer echten 0.1.3-Installation: beide Stufen in einem Start, beide Sicherungen (`bak-v1`, `bak-v2`) vorhanden, eine eigene `persona.md` erzeugt genau eine Warnung.
+- [ ] Zweiter Start danach: keine Migrationsmeldung, keine Datei ändert sich.
+- [ ] Die neue Persona (`persona.md`) klingt im Chat wie gewünscht, und der neue Kernprompt verbietet Namensansprache und Ankündigen der Suche: Claude spricht Spieler nicht mit Namen an und sagt nie, dass er sucht.

@@ -26,7 +26,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 public final class ConfigMigration {
 
     /** The config-version of the bundled config.yml. */
-    public static final int CURRENT = 2;
+    public static final int CURRENT = 3;
 
     /** What a run did: info lines (the summary) and warnings. Both empty when nothing ran. */
     public record Result(List<String> infos, List<String> warnings) {
@@ -42,7 +42,7 @@ public final class ConfigMigration {
     }
 
     /** Index {@code i} migrates from version {@code i + 1}. */
-    private static final List<Step> STEPS = List.of(ConfigMigration::v1ToV2);
+    private static final List<Step> STEPS = List.of(ConfigMigration::v1ToV2, ConfigMigration::v2ToV3);
 
     private static final List<String> TEXT_FILES =
             List.of("persona.md", "knowledge.md", "refusals.txt", "redirects.txt");
@@ -72,7 +72,8 @@ public final class ConfigMigration {
         } catch (IOException | RuntimeException e) {
             throw new IllegalStateException("config migration failed: " + e, e);
         }
-        return new Result(infos, warnings);
+        // A customised text file is met by every step that changed its default: warn once.
+        return new Result(infos, warnings.stream().distinct().toList());
     }
 
     /** The file's config-version, 1 when absent, or 0 when the file cannot be parsed. */
@@ -90,15 +91,39 @@ public final class ConfigMigration {
 
     private static Result v1ToV2(Path dir, Function<String, InputStream> resources)
             throws IOException {
+        return upgrade(dir, resources, 1, "migration/v1/", "migration/v2/");
+    }
+
+    // ---- step 2 to 3 ----------------------------------------------------------------------
+
+    /** The target is the bundled default (empty prefix). */
+    private static Result v2ToV3(Path dir, Function<String, InputStream> resources)
+            throws IOException {
+        return upgrade(dir, resources, 2, "migration/v2/", "");
+    }
+
+    /**
+     * One step from version {@code from} to {@code from + 1}. {@code oldPrefix} and
+     * {@code newPrefix} are the resource folders that hold the defaults of the two versions (an
+     * empty {@code newPrefix} is the bundled default).
+     */
+    private static Result upgrade(
+            Path dir,
+            Function<String, InputStream> resources,
+            int from,
+            String oldPrefix,
+            String newPrefix)
+            throws IOException {
+        int to = from + 1;
         Path file = dir.resolve("config.yml");
-        Path backup = dir.resolve("config.yml.bak-v1");
+        Path backup = dir.resolve("config.yml.bak-v" + from);
         if (!Files.exists(backup)) Files.copy(file, backup);
 
         YamlConfiguration user = YamlConfiguration.loadConfiguration(file.toFile());
-        YamlConfiguration v1 = yaml(resources, "migration/v1/config.yml");
-        YamlConfiguration v2 = yaml(resources, "config.yml");
+        YamlConfiguration oldDef = yaml(resources, oldPrefix + "config.yml");
+        YamlConfiguration newDef = yaml(resources, newPrefix + "config.yml");
         // Start from the new default so its comments and layout stay, then overlay.
-        YamlConfiguration out = yaml(resources, "config.yml");
+        YamlConfiguration out = yaml(resources, newPrefix + "config.yml");
 
         List<String> reset = new ArrayList<>();
         List<String> removed = new ArrayList<>();
@@ -107,24 +132,24 @@ public final class ConfigMigration {
         for (String key : user.getKeys(true)) {
             if (user.isConfigurationSection(key) || key.equals("config-version")) continue;
             Object value = user.get(key);
-            boolean inV1 = v1.contains(key) && !v1.isConfigurationSection(key);
-            boolean inV2 = v2.contains(key) && !v2.isConfigurationSection(key);
-            if (inV1 && !inV2) {
+            boolean inOld = oldDef.contains(key) && !oldDef.isConfigurationSection(key);
+            boolean inNew = newDef.contains(key) && !newDef.isConfigurationSection(key);
+            if (inOld && !inNew) {
                 removed.add(key);
-            } else if (inV1 && Objects.equals(value, v1.get(key))) {
+            } else if (inOld && Objects.equals(value, oldDef.get(key))) {
                 // The user never changed it: the new default applies.
-                if (!Objects.equals(value, v2.get(key))) reset.add(key);
+                if (!Objects.equals(value, newDef.get(key))) reset.add(key);
             } else {
                 // Changed by the user, or a key we do not know: keep it.
                 out.set(key, value);
-                if (!inV2 || !Objects.equals(value, v2.get(key))) kept.add(key);
+                if (!inNew || !Objects.equals(value, newDef.get(key))) kept.add(key);
             }
         }
-        for (String key : v2.getKeys(true)) {
-            if (v2.isConfigurationSection(key) || key.equals("config-version")) continue;
-            if (!user.contains(key) && !v1.contains(key)) added.add(key);
+        for (String key : newDef.getKeys(true)) {
+            if (newDef.isConfigurationSection(key) || key.equals("config-version")) continue;
+            if (!user.contains(key) && !oldDef.contains(key)) added.add(key);
         }
-        out.set("config-version", CURRENT);
+        out.set("config-version", to);
         Path tmp = dir.resolve("config.yml.tmp");
         Files.writeString(tmp, out.saveToString(), StandardCharsets.UTF_8);
         Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
@@ -132,7 +157,13 @@ public final class ConfigMigration {
         List<String> infos = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         infos.add(
-                "Upgraded config.yml from version 1 to 2 (backup: " + backup.getFileName() + ").");
+                "Upgraded config.yml from version "
+                        + from
+                        + " to "
+                        + to
+                        + " (backup: "
+                        + backup.getFileName()
+                        + ").");
         infos.add("Set to the new defaults: " + list(reset));
         infos.add("Removed: " + list(removed));
         infos.add("Added: " + list(added));
@@ -143,8 +174,8 @@ public final class ConfigMigration {
             Path target = dir.resolve(name);
             if (!Files.isRegularFile(target)) continue; // the normal copy logic creates it
             byte[] mine = Files.readAllBytes(target);
-            byte[] old = bytes(resources, "migration/v1/" + name);
-            byte[] now = bytes(resources, name);
+            byte[] old = bytes(resources, oldPrefix + name);
+            byte[] now = bytes(resources, newPrefix + name);
             if (Arrays.equals(now, old) || Arrays.equals(mine, now)) {
                 unchanged.add(name);
             } else if (Arrays.equals(mine, old)) {

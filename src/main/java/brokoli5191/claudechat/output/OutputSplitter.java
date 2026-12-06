@@ -16,6 +16,9 @@ public final class OutputSplitter {
     private static final Pattern COMMA_NOT_DECIMAL = Pattern.compile("(?<![0-9]),|,(?![0-9])");
     private static final Pattern MULTI_SPACE = Pattern.compile("\\s{2,}");
 
+    private static final Pattern MID_PREFIX =
+            Pattern.compile("(?<![\\p{L}\\p{N}_])claude:", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
     /** Case-insensitive text prefixes, stripped at the start of every model line (spec 2.1). */
     private static final String[] PREFIXES = {"claude:", "<claude>", "[ai] claude:", "du:", "antwort:"};
 
@@ -36,8 +39,10 @@ public final class OutputSplitter {
         List<String> lines = new ArrayList<>();
         if (raw == null) return lines;
         for (String l : raw.split("\\R")) {
-            String t = stripPrefixes(l);
-            if (!t.isEmpty()) lines.add(t);
+            for (String piece : splitAtMidLinePrefix(stripPrefixes(l))) {
+                String t = stripPrefixes(piece);
+                if (!t.isEmpty()) lines.add(t);
+            }
         }
 
         // Each ", " split adds one line; the budget is what is left below maxLines.
@@ -76,6 +81,23 @@ public final class OutputSplitter {
             if (!t.isEmpty()) capped.add(t);
         }
         return capped;
+    }
+
+    /**
+     * Splits at every "claude:" inside a line and removes it. Needed when text blocks were glued
+     * together ("...neueste ist.claude: java 26.3") and harmless otherwise. Case-insensitive, and
+     * not when a letter, digit or underscore comes right before it ("aiclaude:" is a word).
+     */
+    private static List<String> splitAtMidLinePrefix(String line) {
+        List<String> pieces = new ArrayList<>();
+        Matcher m = MID_PREFIX.matcher(line);
+        int from = 0;
+        while (m.find()) {
+            pieces.add(line.substring(from, m.start()));
+            from = m.end();
+        }
+        pieces.add(line.substring(from));
+        return pieces;
     }
 
     /**

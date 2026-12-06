@@ -357,20 +357,28 @@ def main():
           and last_msgs[-2]["role"] == "assistant" and re.search(r"joe|sanax", last_msgs[-2]["content"]),
           str(last_msgs[-3:]))
 
-    # ---- conversation window: triggered message, one answered follow-up, one skip ---------------
+    # ---- conversation window: triggered message, a skip, a question, two skips ------------------
     n0 = len(state.snapshot())
     say(srv, "Eva", "public", "claude wie funktioniert ein nether portal", expect=r"Claude: nervst", settle=0.5)
     check("window: the triggered message was a normal request", len(state.snapshot()) == n0 + 1)
-    # Follow-up 1: no trigger word, inside the window. Meant for Claude: answered in mode CONTINUE.
+    # Follow-up 1: "krass" is not meant for Claude, the mock answers <<skip>>. The window stays open.
+    n0 = len(state.snapshot())
+    since, lines = say(srv, "Eva", "public", "krass", settle=2.0)
+    new = state.snapshot()[n0:]
+    check("skip: 'krass' reached the mock in mode CONTINUE",
+          len(new) == 1 and new[0]["body"]["messages"][-1]["content"].startswith("[mode: CONTINUE]"))
+    check("skip: nothing is sent, and the tag never reaches the chat",
+          not any("[AI] Claude:" in l or "<<" in l for _, l in lines), str([l for _, l in lines][-3:]))
+    # Follow-up 2: the question right after the skip is still answered (mode CONTINUE).
     n0 = len(state.snapshot())
     since, lines = say(srv, "Eva", "public", "und wie lange dauert das", expect=r"Claude: nervst", settle=0.5)
     new = state.snapshot()[n0:]
     content = new[0]["body"]["messages"][-1]["content"] if new else ""
-    check("CONTINUE: follow-up without trigger reached the mock in mode CONTINUE",
+    check("CONTINUE: the question after a skip reached the mock in mode CONTINUE",
           len(new) == 1 and content.startswith("[mode: CONTINUE]") and "[message from Eva]\nund wie lange dauert das" in content,
           content[:120])
     msgs = new[0]["body"]["messages"] if new else []
-    check("CONTINUE: the previous exchange comes through the history",
+    check("CONTINUE: the previous exchange comes through the history, the skip left no pair",
           len(msgs) >= 3 and msgs[-3]["content"] == "claude wie funktioniert ein nether portal" and msgs[-2]["role"] == "assistant",
           str(msgs[-3:]))
     check("CONTINUE: the answer is in the chat log", any("[AI] Claude: nervst" in l for _, l in lines))
@@ -378,21 +386,25 @@ def main():
     srv.cmd("claudechat mood")
     srv.wait_for(r"Rollenausf", since=since, timeout=10)
     mood_text = "\n".join(l for _, l in srv.after(since))
-    check("mood: shows an open window with turn count and seconds left",
-          re.search(r"Offene Gesprächsfenster: [1-9]", mood_text) and re.search(r": Zug 1 von 8, noch \d+ s", mood_text), mood_text[-500:])
-    # Follow-up 2: not meant for Claude, the mock answers <<skip>>.
-    n0 = len(state.snapshot())
-    since, lines = say(srv, "Eva", "public", "komm dc", settle=2.0)
-    new = state.snapshot()[n0:]
-    check("skip: the follow-up reached the mock in mode CONTINUE",
-          len(new) == 1 and new[0]["body"]["messages"][-1]["content"].startswith("[mode: CONTINUE]"))
-    check("skip: nothing is sent, and the tag never reaches the chat",
-          not any("[AI] Claude:" in l or "<<" in l for _, l in lines), str([l for _, l in lines][-3:]))
-    # Follow-up 3: the skip ended the window, so this message is no request.
+    check("mood: shows an open window, the skip counted as a turn",
+          re.search(r"Offene Gesprächsfenster: [1-9]", mood_text) and re.search(r": Zug 2 von 8, noch \d+ s", mood_text), mood_text[-500:])
+    # Two skips in a row end the window.
+    for i in (1, 2):
+        n0 = len(state.snapshot())
+        since, lines = say(srv, "Eva", "public", "komm dc", settle=2.0)
+        new = state.snapshot()[n0:]
+        check("skip %d of 2: the follow-up reached the mock in mode CONTINUE" % i,
+              len(new) == 1 and new[0]["body"]["messages"][-1]["content"].startswith("[mode: CONTINUE]"))
     n0 = len(state.snapshot())
     since, lines = say(srv, "Eva", "public", "und noch was", settle=1.5)
-    check("skip ends the window: the next untriggered message is no request",
+    check("two skips in a row end the window: the next untriggered message is no request",
           len(state.snapshot()) == n0 and not any("[AI] Claude:" in l for _, l in lines))
+    # Web search shaped reply: only the text after the tool blocks reaches the chat.
+    since, lines = say(srv, "Eva", "public", "claude WEBSEARCH welche version ist aktuell", expect=r"26\.3 ist die neueste", settle=0.5)
+    chat = [l for _, l in lines if "[AI] Claude: " in l]
+    check("web search: exactly the post-tool line is shown, without the text before the tool call",
+          len(chat) == 1 and re.search(r"Claude: java 26\.3 ist die neueste$", chat[0], re.I) and not any("schau kurz" in l for _, l in lines),
+          str(chat))
     # A message of somebody else without the trigger word never counts for Eva's window.
     n0 = len(state.snapshot())
     say(srv, "Eva", "public", "claude noch eine frage", expect=r"Claude: nervst", settle=0.5)

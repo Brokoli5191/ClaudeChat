@@ -1364,25 +1364,64 @@ class ChatServiceTest {
     }
 
     @Test
-    void skipSendsNothingStoresNoPairBooksTheCostAndEndsTheWindow() throws Exception {
+    void skipSendsNothingStoresNoPairBooksTheCostAndKeepsTheWindowOpen() throws Exception {
         start();
         openWindow(max);
         double before = usage.spentToday();
         api.willReturn(reply("<<skip>>"));
-        say(max, "komm dc");
+        say(max, "krass");
         settle();
 
         assertEquals(List.of("hi"), publicLines(), "nothing was sent");
         assertEquals(List.of(new ChatTurn("claude hallo", "hi")), history(max), "no pair stored");
         assertEquals(List.of("ANSWER/ok", "CONTINUE/skip"), logRows());
         assertTrue(usage.spentToday() > before, "the call is paid for");
-        assertFalse(windows.isOpen(max), "skip ends the window");
+        assertTrue(windows.isOpen(max), "one skip does not end the window");
         assertTrue(limits.inFlightPlayers().isEmpty());
         assertTrue(host.toPlayers.isEmpty(), "no notice either");
-        // The next untriggered message is not a request any more.
+    }
+
+    @Test
+    void aQuestionAfterASkipIsStillAnswered() throws Exception {
+        start();
+        openWindow(max);
+        api.willReturn(reply("<<skip>>"));
+        say(max, "krass");
+        settle();
+        api.willReturn(reply("jo"));
+        say(max, "wie viel schaden macht ein dia schwert");
+        settle();
+        assertEquals(List.of("hi", "jo"), publicLines());
+        assertEquals(List.of("ANSWER/ok", "CONTINUE/skip", "CONTINUE/ok"), logRows());
+    }
+
+    @Test
+    void twoSkipsInARowCloseTheWindowButSkipAnswerSkipDoesNot() throws Exception {
+        start();
+        openWindow(max);
+        api.willReturn(reply("<<skip>>"));
+        say(max, "krass");
+        settle();
+        api.willReturn(reply("<<skip>>"));
+        say(max, "lol");
+        settle();
+        assertFalse(windows.isOpen(max), "two skips in a row end the window");
         say(max, "hallo?");
         settle();
-        assertEquals(2, api.requests.size());
+        assertEquals(3, api.requests.size(), "no request for the message after the window closed");
+
+        // skip, answer, skip: the answer resets the count
+        openWindow(max);
+        api.willReturn(reply("<<skip>>"));
+        say(max, "krass");
+        settle();
+        api.willReturn(reply("jo"));
+        say(max, "und jetzt");
+        settle();
+        api.willReturn(reply("<<skip>>"));
+        say(max, "lol");
+        settle();
+        assertTrue(windows.isOpen(max));
     }
 
     @Test

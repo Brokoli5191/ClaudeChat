@@ -228,6 +228,105 @@ class AnthropicClientTest {
         assertEquals(new UsageRecord(100, 20, 80, 7, 1), r.usage());
     }
 
+    private static final String SEARCH_BLOCKS =
+            """
+            {"type":"server_tool_use","id":"srvtoolu_01","name":"web_search","input":{"query":"minecraft java neueste version"}},
+            {"type":"web_search_tool_result","tool_use_id":"srvtoolu_01","content":[
+              {"type":"web_search_result","url":"https://example.org/v","title":"Version","encrypted_content":"abc","page_age":"April 30, 2025"}]},
+            """;
+
+    private static String searchReply(String before, String... after) {
+        StringBuilder sb = new StringBuilder("{\"content\":[");
+        sb.append("{\"type\":\"text\",\"text\":").append(new com.google.gson.Gson().toJson(before)).append("},");
+        sb.append(SEARCH_BLOCKS);
+        for (int i = 0; i < after.length; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(after[i]);
+        }
+        sb.append("],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5,"
+                + "\"server_tool_use\":{\"web_search_requests\":1}}}");
+        return sb.toString();
+    }
+
+    private static String text(String t) {
+        return "{\"type\":\"text\",\"text\":" + new com.google.gson.Gson().toJson(t) + "}";
+    }
+
+    private static String citedText(String t) {
+        return "{\"type\":\"text\",\"text\":" + new com.google.gson.Gson().toJson(t)
+                + ",\"citations\":[{\"type\":\"web_search_result_location\",\"url\":\"https://example.org/v\","
+                + "\"title\":\"Version\",\"encrypted_index\":\"Eo8B\",\"cited_text\":\"Java 26.3\"}]}";
+    }
+
+    private List<String> playerLines(ApiResult r) {
+        brokoli5191.claudechat.output.Humanizer h =
+                new brokoli5191.claudechat.output.Humanizer(
+                        new brokoli5191.claudechat.config.PluginConfig.Humanize(true, 1.0, 1.0, 0.0),
+                        new java.util.Random(1),
+                        List::of);
+        List<String> out = new ArrayList<>();
+        for (String l : new brokoli5191.claudechat.output.OutputSplitter(2, 100).split(success(r).text())) {
+            out.add(h.humanize(l));
+        }
+        return out;
+    }
+
+    @Test
+    void onlyTextAfterTheLastSearchBlockCounts() throws Exception {
+        respond(200, searchReply("ich such kurz", text("java 26.3 ist die neueste")));
+        assertEquals("java 26.3 ist die neueste", success(call()).text());
+    }
+
+    @Test
+    void textBetweenTwoSearchesIsDroppedToo() throws Exception {
+        respond(
+                200,
+                "{\"content\":[" + text("erste suche") + "," + SEARCH_BLOCKS + text("noch eine suche") + ","
+                        + SEARCH_BLOCKS + text("fertig") + "],\"stop_reason\":\"end_turn\",\"usage\":{}}");
+        assertEquals("fertig", success(call()).text());
+    }
+
+    @Test
+    void theRealCaseShowsOnlyTheAnswerLineToThePlayer() throws Exception {
+        respond(
+                200,
+                searchReply(
+                        "ich schau kurz nach welche version aktuell die neueste ist.",
+                        text("claude: java 26.3 ist die neueste")));
+        assertEquals(List.of("java 26.3 ist die neueste"), playerLines(call()));
+    }
+
+    @Test
+    void aCitationSplitSentenceStaysOneLine() throws Exception {
+        respond(
+                200,
+                searchReply(
+                        "suche",
+                        text("Based on the search results, "),
+                        citedText("Claude Shannon was born on April 30, 1916, in Petoskey, Michigan")));
+        assertEquals(
+                "Based on the search results, Claude Shannon was born on April 30, 1916, in Petoskey, Michigan",
+                success(call()).text());
+    }
+
+    @Test
+    void twoPlainTextBlocksAfterTheSearchAreTwoLines() throws Exception {
+        respond(200, searchReply("suche", text("erste zeile"), text("zweite zeile")));
+        assertEquals(List.of("erste zeile", "zweite zeile"), playerLines(call()));
+    }
+
+    @Test
+    void textBlocksWithoutSearchAreJoinedWithANewline() throws Exception {
+        respond(200, ok("end_turn", "eins", "zwei"));
+        assertEquals("eins\nzwei", success(call()).text());
+    }
+
+    @Test
+    void aCitationBlockFollowedByAPlainBlockIsAlsoGlued() throws Exception {
+        respond(200, searchReply("x", citedText("a "), text("b")));
+        assertEquals("a b", success(call()).text());
+    }
+
     @Test
     void maxTokensDropsIncompleteLastLine() throws Exception {
         respond(200, ok("max_tokens", "erste zeile\nzweite zeile\ndritte abgesch"));

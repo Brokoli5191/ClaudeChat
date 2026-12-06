@@ -161,4 +161,46 @@ class HumanizerTest {
         assertEquals(a, b);
         assertNotEquals("", a);
     }
+
+    // ---- roman enchantment levels (spec 4) ----
+
+    private static String h(String in) {
+        return make(1.0, 0.0, 0.0, 1, List.of()).humanize(in);
+    }
+
+    @Test
+    void romanLevelsAfterEnchantmentNamesBecomeDigits() {
+        assertEquals("fortune 3", h("fortune iii"));
+        assertEquals("fortune 3", h("Fortune III"));
+        assertEquals("efficiency 5 und fortune 3", h("efficiency v und fortune iii"));
+        assertEquals("feather falling 4", h("feather falling iv"));
+        assertEquals("glück des meeres 3", h("glück des meeres iii"));
+        assertEquals("glück 1", h("Glück I"));
+        assertEquals("sharpness 10", h("sharpness x"));
+        assertEquals("schutz 5 auf allem", h("Schutz V auf allem"));
+    }
+
+    @Test
+    void singleLettersOutsideEnchantmentNamesStay() {
+        assertEquals("ich bin x", h("ich bin x"));
+        assertEquals("v", h("v"));
+        assertEquals("i think so", h("i think so"));
+        assertEquals("fortune x2", h("fortune x2"));
+        assertEquals("fortune und x", h("fortune und x"));
+    }
+
+    @Test
+    void iiIiiAndIvChangeEverywhereButNotInsideWords() {
+        assertEquals("level 2 und 3 und 4", h("level ii und iii und iv"));
+        assertEquals("weltkrieg 2", h("Weltkrieg II"));
+        assertEquals("ivy", h("ivy"));
+        assertEquals("civil", h("civil"));
+        assertEquals("(2)", h("(ii)"));
+    }
+
+    @Test
+    void romanLevelsAreConvertedBeforeLowercasingAndEvenWithoutLowercasing() {
+        Humanizer keep = make(0.0, 0.0, 0.0, 1, List.of());
+        assertEquals("Fortune 3 ist gut", keep.humanize("Fortune III ist gut"));
+    }
 }
