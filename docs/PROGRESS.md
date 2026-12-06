@@ -82,3 +82,6 @@ Orchestrator decisions: Sonnet 5.5 rejects `thinking: {type: "disabled"}` with a
 - [x] version=0.4.0 (e554b7d)
 - [x] Push to main rejected: main had 3 web edits by the user (persona.md, redirects.txt, before the fix-6 request). Merged (944a7e1): persona.md stays v4 (later explicit request), redirects.txt change taken; migration 3->4 replaces an unchanged 0.3.0 redirects.txt. Snapshot tests adjusted plus 3 migration tests (d468b77, 416 tests, E2E 81/81), checked by orchestrator
 - [x] Push session branch and main
+- [x] Release v0.4.0 with ClaudeChat-0.4.0.jar (run 47686707310 green on first attempt, sha256 f2cf14d1…979620c6a57)
+- [x] E2E with the released jar on a fresh Paper 26.3 server: 2x 81/81, no brokoli5191 stack frames
+- [x] Upgrade test 0.3.0 -> 0.4.0 on a real server (custom chat-format.public, custom persona.md, model/pricing still Haiku defaults, empty knowledge.md): config-version 3 -> 4, bak-v3 written, model/pricing -> Sonnet 5.5, system-prompt v4, persona.md replaced with persona.md.bak-v3 named in the log, knowledge.md and redirects.txt replaced, custom chat-format.public kept, Haiku comment block present, second start changes nothing
