@@ -10,6 +10,7 @@ Orchestrator log. One line per step, newest phase last. Implementation by `phase
 | fix-1 | PASS after 1 correction round (E2E `wait_idle`) | 223 | v0.1.1 |
 | audit | 6 important findings fixed, B2/C2 rejected, minor findings open | 240 | v0.1.2 (first run failed on Maven Central 429, rerun green) |
 | fix-2 | PASS | 259 | v0.1.3 |
+| fix-3 | PASS | 323 | v0.2.0 |
 
 ## fix-2
 
@@ -34,5 +35,6 @@ Orchestrator decisions: "-" prefix only as list marker (coordinates), pool lines
 - [x] Upgrade path: user chose auto-migration with config-version, stepwise steps, log summary, same rule for knowledge/refusals/redirects (item 10)
 - [x] Review (phase-reviewer): PASS, 323 tests, E2E 74/74, migration run on a real 0.1.3 config. Nits: stale "plead" comment ChatService:325, migration writes config.yml before text files (no retry if a text write fails), <<skip>> outside CONTINUE can store an empty assistant part
 - [x] version=0.2.0, push session branch and main
-- [ ] Release v0.2.0 with ClaudeChat-0.2.0.jar
-- [ ] E2E with the released jar on a fresh Paper 26.3 server
+- [x] Release v0.2.0 with ClaudeChat-0.2.0.jar (run 47636792536 green on first attempt, sha256 41e5b4c1…c132f280)
+- [x] Real upgrade 0.1.3 -> 0.2.0 on a Paper server: backup written, custom chat-format.public kept, new defaults and core prompt applied, persona.md replaced, second start changes nothing
+- [x] E2E with the released jar on a fresh Paper 26.3 server: 2x 74/74, no brokoli5191 stack frames
