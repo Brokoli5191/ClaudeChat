@@ -66,3 +66,11 @@ Orchestrator decisions: text blocks at a citation boundary are concatenated as d
 - [x] Release v0.3.0 with ClaudeChat-0.3.0.jar (run 47661027235 green on first attempt, sha256 37b1715f…1b5f1672)
 - [x] E2E with the released jar on a fresh Paper 26.3 server: 2x 79/79, no brokoli5191 stack frames
 - [x] Upgrade test 0.2.1 -> 0.3.0 on a real server: config-version 2 -> 3, bak-v2 written, system-prompt v3, custom chat-format.public kept, persona.md replaced, second start changes nothing
+
+## fix-6 (0.4.0)
+
+Scope: (1) skips never close the window, only timeout (60 s since Claude's last reply) or max-turns end it, (2) humanizer strips a trailing "lol"/"xd"/"haha" with `humanize.strip-trailing-lol-chance` 0.8, (3) repetition guard: retry once with a note if a reply repeats one of the last 8 Claude lines to the player or in public chat, (4) default model claude-sonnet-5-5 with Sonnet prices, commented Haiku block, (5) core prompt and persona.md v4 verbatim, (6) knowledge.md default with fact-checked 26.1-26.3 content, (7) migration to config-version 4 (model/pricing only if still Haiku defaults, prompt and persona always replaced with .bak-v3 backups, knowledge replaced or appended), (8) OutputSplitter splits at " / ", (9) persona example uses indented lines instead of " / ".
+
+Orchestrator decisions: Sonnet 5.5 rejects `thinking: {type: "disabled"}` with a 400 (claude-api skill, model-migration.md -> Migrating to Claude Sonnet 5.5, breaking change 1). The client sends `{type: "between_tools"}` for claude-sonnet-5-5 (the model's thinking-off setting, effort high or below, Sonnet 5.5 only) and `disabled` for every other model; the existing runtime fallback to adaptive stays. Prices checked against the same guide: $2/$10, 5-min cache write $2.50, cache read $0.10; web search $10 per 1000. `web_search_20250305` stays available on Sonnet 5.5.
+
+- [x] persona.md v4 replaced verbatim by orchestrator, with the item 9 changes (sha256 c7a1c7ce…155798e0), no " / " left in persona or core prompt
