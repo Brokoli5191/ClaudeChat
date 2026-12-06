@@ -11,6 +11,7 @@ Orchestrator log. One line per step, newest phase last. Implementation by `phase
 | audit | 6 important findings fixed, B2/C2 rejected, minor findings open | 240 | v0.1.2 (first run failed on Maven Central 429, rerun green) |
 | fix-2 | PASS | 259 | v0.1.3 |
 | fix-3 | PASS | 323 | v0.2.0 |
+| fix-4 | PASS | 330 | v0.2.1 |
 
 ## fix-2
 
@@ -46,5 +47,6 @@ Scope: (1) <<skip>> outside CONTINUE: nothing sent, no pair, outcome skip_outsid
 - [x] Implementation (phase-implementer): 9c31beb, 330 tests, E2E 74/74
 - [x] Review (phase-reviewer): PASS, 330 tests, E2E 74/74. Nits: cleanup SQL trims only ASCII whitespace (PromptBuilder still skips Unicode-blank pairs), DELETE and user_version not in one transaction (harmless rerun), fully-qualified logger in MemoryService
 - [x] version=0.2.1, push session branch and main
-- [ ] Release v0.2.1 with ClaudeChat-0.2.1.jar
-- [ ] E2E with the released jar on a fresh Paper 26.3 server
+- [x] Release v0.2.1 with ClaudeChat-0.2.1.jar (run 47638373850 green on first attempt, sha256 86935606…f242db0b)
+- [x] Upgrade start 0.2.0 -> 0.2.1: clean, history.db user_version 0 -> 1, no config migration
+- [x] E2E with the released jar on a fresh Paper 26.3 server: 2x 74/74, no brokoli5191 stack frames
