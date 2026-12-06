@@ -14,7 +14,7 @@ Orchestrator log. One line per step, newest phase last. Implementation by `phase
 
 Scope: (1) `claudechat.use` gates chat trigger, /msg, /r + DECISIONS.md + plugin.yml, (2) A7 clean shutdown with usage, (3) B4 strip § codes, (4) C7 public reply survives logout, (5) A8 no offline lookup on main thread, (6) C10 TESTPLAN, (7) README tested/untested, (8) cloud/setup.sh /opt/gradle symlink.
 
-- [ ] Implementation (phase-implementer)
+- [x] Implementation (phase-implementer): ae8f93e, 259 tests (19 new, 14 shown red before), E2E 61/61
 - [ ] Review (phase-reviewer)
 - [ ] version=0.1.3, push session branch and main
 - [ ] Release v0.1.3 with ClaudeChat-0.1.3.jar
