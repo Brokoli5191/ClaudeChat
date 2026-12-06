@@ -30,9 +30,9 @@ Scope: (1) remove PLEAD/FORCED_YIELD/sulk/<<yield>>, REFUSE flag like REDIRECT, 
 Orchestrator decisions: "-" prefix only as list marker (coordinates), pool lines not cut by max-lines, other player's name matched as whole word, a flag is consumed only by a sent reply (a skipped CONTINUE keeps it), CONTINUE silent when blocked/no permission/budget/capacity.
 
 - [x] persona.md replaced verbatim by orchestrator (sha256 4862d504…8e938d6277)
-- [ ] Implementation (phase-implementer)
-- [ ] Upgrade path for existing servers (old config.yml/persona.md are not overwritten): asked the user
-- [ ] Review (phase-reviewer)
-- [ ] version=0.2.0, push session branch and main
+- [x] Implementation (phase-implementer): 126db9f items 1-9 (312 tests), 500830f item 10 migration (323 tests), E2E 74/74
+- [x] Upgrade path: user chose auto-migration with config-version, stepwise steps, log summary, same rule for knowledge/refusals/redirects (item 10)
+- [x] Review (phase-reviewer): PASS, 323 tests, E2E 74/74, migration run on a real 0.1.3 config. Nits: stale "plead" comment ChatService:325, migration writes config.yml before text files (no retry if a text write fails), <<skip>> outside CONTINUE can store an empty assistant part
+- [x] version=0.2.0, push session branch and main
 - [ ] Release v0.2.0 with ClaudeChat-0.2.0.jar
 - [ ] E2E with the released jar on a fresh Paper 26.3 server
