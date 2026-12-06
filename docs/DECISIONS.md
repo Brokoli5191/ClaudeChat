@@ -75,3 +75,14 @@ Der Nutzer hat entschieden: Die Migration wird gebaut (ersetzt die frühere Vorg
 - `config-version` ist ein neuer Top-Level-Schlüssel (bundled `2`), fehlt er, ist es Version 1. Migriert wird schrittweise, jeder Schritt eine eigene Einheit (`ConfigMigration.STEPS`), in `PluginState.load`, also beim Start und bei Reload. Idempotent, weil danach `config-version: 2` in der Datei steht.
 - Der Default von 0.1.3 (`git show fe70950`) liegt für `config.yml` und die vier Textdateien unter `src/main/resources/migration/v1/`. Die Kopien von `refusals.txt`, `redirects.txt` und `knowledge.md` sind identisch mit den aktuellen Dateien (per Test abgesichert), dort ändert die Migration nichts.
 - Eigene Entscheidungen: Die neue Datei wird mit `YamlConfiguration` aus dem neuen Default aufgebaut und gespeichert. Kommentare bleiben erhalten, die Schreibweise der Werte wird dabei vereinheitlicht (Listen im Blockstil, Strings ohne unnötige Anführungszeichen). Die Textdateien werden nur im Rahmen dieses Schritts behandelt (nicht bei jedem Laden), damit die Warnung für eine eigene `persona.md` genau einmal erscheint. Schlägt die Migration fehl, wirft der Reload (strict) einen Fehler und behält den alten Stand, beim Start wird gewarnt und mit den Dateien weitergearbeitet, wie sie sind. Die Zusammenfassung zeigt nur Schlüsselnamen, nie Werte.
+
+## fix-4 / Spec 3.5: `<<skip>>` außerhalb von CONTINUE
+
+- Eine Antwort mit `<<skip>>` in einem anderen Modus als CONTINUE ist eine fehlgeschlagene Antwort, kein Antworttext. Ergebnis im Request-Log: `skip_outside_continue` (mit dem echten Modus). Der Mood-Checkpoint wird wiederhergestellt, sodass ein offenes REFUSE/REDIRECT-Flag bleibt. Ein API-Refusal behält den Vorrang.
+- Eigene Entscheidung: In `/claudechat debug` erscheint der Fall unter den letzten Fehlern (`DiagnosticsService.error`), nicht als eigener Zähler. `skipsToday` zählt weiter nur CONTINUE-Skips.
+
+## fix-4 / Spec 6.1: leere Verlaufsteile
+
+- Drei Schichten: `MemoryService.record` speichert kein Paar mit leerem oder Leerraum-Teil (Debug-Zeile), `PromptBuilder.fitHistory` lässt solche Paare ganz weg, und ein Cleanup beim Start löscht vorhandene. Der Cleanup nutzt `PRAGMA user_version` (es gab keinen allgemeinen Migrationsmechanismus, nur die `outcome`-Spalte per `table_info`), läuft einmal pro Datenbank (0 auf 1) auf dem SQLite-Thread und loggt die Anzahl, wenn sie größer als 0 ist.
+- `AnthropicClient` überspringt leere Paare schon seit früher. Der Test über den ganzen Pfad (history.db, Memory, PromptBuilder, Request-Body am Mock) sichert das Ergebnis, ist aber wegen dieser letzten Schicht auf altem Code nicht rot.
+

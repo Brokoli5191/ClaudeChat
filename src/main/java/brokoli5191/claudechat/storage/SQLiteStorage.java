@@ -101,6 +101,26 @@ public final class SQLiteStorage implements AutoCloseable {
         }
     }
 
+    /**
+     * Deletes pairs whose user or assistant part is empty or whitespace-only, once per database:
+     * {@code PRAGMA user_version} goes from 0 to 1 afterwards. Returns the number removed.
+     */
+    public int removeEmptyTurnsOnce() throws SQLException {
+        try (Statement st = connection.createStatement()) {
+            int version;
+            try (ResultSet rs = st.executeQuery("PRAGMA user_version")) {
+                version = rs.next() ? rs.getInt(1) : 0;
+            }
+            if (version >= 1) return 0;
+            int removed =
+                    st.executeUpdate(
+                            "DELETE FROM turns WHERE trim(user_text, ' ' || char(9, 10, 11, 12, 13)) = ''"
+                                    + " OR trim(assistant_text, ' ' || char(9, 10, 11, 12, 13)) = ''");
+            st.execute("PRAGMA user_version = 1");
+            return removed;
+        }
+    }
+
     /** The newest {@code limit} pairs of a player, oldest first. */
     public List<ChatTurn> load(UUID player, int limit) throws SQLException {
         List<ChatTurn> turns = new ArrayList<>();

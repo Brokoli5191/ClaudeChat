@@ -30,7 +30,9 @@ public final class PromptBuilder {
      * The history as it may be sent: the oldest pairs are dropped until the estimated prompt is
      * below {@link #MAX_PROMPT_TOKENS} or no history is left (spec 11).
      */
-    public static List<ChatTurn> fitHistory(String system, List<ChatTurn> history, String userTurn) {
+    public static List<ChatTurn> fitHistory(
+            String system, List<ChatTurn> rawHistory, String userTurn) {
+        List<ChatTurn> history = withoutEmptyPairs(rawHistory);
         int from = 0;
         while (from < history.size()
                 && estimateTokens(system, history.subList(from, history.size()), userTurn)
@@ -38,6 +40,24 @@ public final class PromptBuilder {
             from++;
         }
         return from == 0 ? history : List.copyOf(history.subList(from, history.size()));
+    }
+
+    /**
+     * Leaves out every pair whose user or assistant part is null, empty or whitespace-only. The
+     * whole pair goes, so the user/assistant alternation stays valid (fix-4).
+     */
+    public static List<ChatTurn> withoutEmptyPairs(List<ChatTurn> history) {
+        if (history.stream().allMatch(t -> !isBlank(t.user()) && !isBlank(t.assistant()))) {
+            return history;
+        }
+        return history.stream()
+                .filter(t -> !isBlank(t.user()) && !isBlank(t.assistant()))
+                .toList();
+    }
+
+    /** True for null, empty and whitespace-only text. */
+    public static boolean isBlank(String s) {
+        return s == null || s.isBlank();
     }
 
     /** Core prompt (with {server_version} filled in), then persona and server notes. */

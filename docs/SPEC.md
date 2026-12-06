@@ -203,7 +203,7 @@ Config `conversation:` mit `window-seconds` (60) und `max-turns` (8).
   - wenn die Nachricht ohne Trigger den Namen eines anderen Online-Spielers enthält (case-insensitive, ganzes Wort mit derselben Grenzregel wie die Trigger-Regex: „_Sanax“ und „Max“ treffen, „Maxi“ enthält nicht „Max“). Diese Nachricht ist dann keine Anfrage und wird ignoriert.
   - wenn das Modell `<<skip>>` antwortet
   - wenn der Spieler den Server verlässt oder `/claudechat reset` ausführt
-- **`<<skip>>`:** Im Modus `CONTINUE` zählt eine Antwort, die `<<skip>>` irgendwo enthält, als Skip: Es wird nichts gesendet und kein Verlaufspaar gespeichert (das Tag erreicht nie den Chat). Nutzung und Kosten werden trotzdem erfasst, das Request-Log bekommt Modus `CONTINUE` mit Ergebnis `skip`. In anderen Modi wird `<<skip>>` wie jedes andere Steuer-Tag entfernt, bleibt danach nichts übrig, gilt die normale Behandlung leerer Antworten.
+- **`<<skip>>`:** Im Modus `CONTINUE` zählt eine Antwort, die `<<skip>>` irgendwo enthält, als Skip: Es wird nichts gesendet und kein Verlaufspaar gespeichert (das Tag erreicht nie den Chat). Nutzung und Kosten werden trotzdem erfasst, das Request-Log bekommt Modus `CONTINUE` mit Ergebnis `skip`. In jedem anderen Modus zählt eine Antwort mit `<<skip>>` irgendwo als fehlgeschlagene Antwort (`skip_outside_continue`): nichts wird gesendet (auch keine Systemmeldung), kein Verlaufspaar gespeichert, kein Fenster geöffnet oder verlängert, die Laune geht auf den Checkpoint zurück (ein offenes REFUSE/REDIRECT-Flag bleibt), Nutzung und Kosten werden erfasst, das Request-Log bekommt den echten Modus mit Ergebnis `skip_outside_continue`, und der Fall erscheint unter den letzten Fehlern in `/claudechat debug`. Ein API-Refusal (`stop_reason: refusal`) hat Vorrang.
 - **Kein Cooldown:** `CONTINUE` prüft den Cooldown nicht und startet ihn nicht.
 - **Still:** Hat der Spieler schon eine Anfrage in flight, wird die Nachricht ohne jede Ausgabe ignoriert (keine Tippzeile, keine Systemmeldung). Dasselbe gilt für `CONTINUE`, wenn der Spieler gesperrt ist, `claudechat.use` fehlt, das Budget erreicht ist, kein Key da ist oder keine globale Kapazität frei ist, und bei einem API-Fehler (er wird geloggt, aber nicht gemeldet).
 - Die Fenster liegen im RAM (`ConversationWindows`). Die Suche im async Chat-Thread ist ein billiger, thread-sicherer Map-Zugriff. Berechtigungsprüfung, Namensvergleich mit den Online-Spielern und alles andere mit Bukkit läuft auf dem Main-Thread.
@@ -315,6 +315,7 @@ Leere Blöcke werden weggelassen.
   - Der User-Teil ist die rohe Nachricht.
   - Der Assistant-Teil sind die Zeilen vor dem Humanizer, mit `\n` verbunden, ohne Steuer-Tags.
 - Ein Paar wird erst nach erfolgreicher Antwort geschrieben, beide Teile und das Trimmen in **einer Transaktion**.
+- Paare mit leerem oder nur aus Leerraum bestehendem Teil werden nie gespeichert. `PromptBuilder` lässt solche Paare (ganz) weg, damit die Abwechslung user/assistant gültig bleibt. Beim Start entfernt ein einmaliger Cleanup (`PRAGMA user_version` 0 auf 1, auf dem SQLite-Thread) bestehende leere Paare aus `history.db` und loggt die Anzahl.
 
 ### 6.2 Öffentlicher Chatkontext (flüchtig, RAM)
 

@@ -54,6 +54,12 @@ public final class MemoryService implements AutoCloseable {
 
     /** Stores one finished pair. Failures are logged, they never break the reply. */
     public CompletableFuture<Void> record(UUID player, String name, String user, String assistant) {
+        if (PromptBuilder.isBlank(user) || PromptBuilder.isBlank(assistant)) {
+            // An empty part would make the next request invalid (fix-4).
+            java.util.logging.Logger.getLogger("ClaudeChat")
+                    .fine("Not storing a history pair with an empty part.");
+            return CompletableFuture.completedFuture(null);
+        }
         PluginConfig.Memory cfg = config.get();
         long now = System.currentTimeMillis();
         return CompletableFuture.runAsync(
@@ -72,6 +78,24 @@ public final class MemoryService implements AutoCloseable {
                         },
                         executor)
                 .exceptionally(e -> null);
+    }
+
+    /**
+     * Removes history pairs with an empty part once per database (fix-4). Runs on the SQLite
+     * thread. Completes with the number of removed pairs, 0 on failure.
+     */
+    public CompletableFuture<Integer> cleanupEmptyPairs() {
+        return call(
+                "clean up the history",
+                s -> {
+                    int n = s.removeEmptyTurnsOnce();
+                    if (n > 0) {
+                        java.util.logging.Logger.getLogger("ClaudeChat")
+                                .info("Removed " + n + " empty history pair(s) from history.db.");
+                    }
+                    return n;
+                },
+                0);
     }
 
     /** Money spent on a day, read on the SQLite thread. Completes with 0 when the DB fails. */

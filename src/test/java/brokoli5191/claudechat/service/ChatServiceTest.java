@@ -213,6 +213,7 @@ class ChatServiceTest {
     private final TestClock clock = new TestClock(Instant.parse("2026-12-05T12:00:00Z"));
     private final FakeHost host = new FakeHost();
     private final FakeApi api = new FakeApi();
+    private DiagnosticsService diagnostics;
     private final ScriptedRandom dice = new ScriptedRandom();
     private final List<String> warnings = new ArrayList<>();
     private YamlConfiguration overrides = new YamlConfiguration();
@@ -284,7 +285,7 @@ class ChatServiceTest {
                         windows,
                         limits,
                         usage,
-                        new DiagnosticsService(clock, usage::zone),
+                        (diagnostics = new DiagnosticsService(clock, usage::zone)),
                         Logger.getAnonymousLogger(),
                         new java.util.Random(1));
     }
@@ -1396,24 +1397,82 @@ class ChatServiceTest {
     }
 
     @Test
-    void skipInOtherModesIsStrippedLikeAnyOtherTag() throws Exception {
+    void skipInAnswerIsAFailedAnswerNothingSentNoPairNoWindow() throws Exception {
         start();
+        double before = usage.spentToday();
         dice.rolls.add(0.9);
         api.willReturn(reply("jo\n<<skip>>"));
         say(max, "claude hallo");
         settle();
-        assertEquals(List.of("jo"), publicLines());
-        assertEquals(List.of("ANSWER/ok"), logRows());
-        assertTrue(windows.isOpen(max), "a reply was sent, so the window opens");
-
-        // Nothing left after stripping: the existing empty-reply handling, nothing is sent.
-        dice.rolls.add(0.9);
-        api.willReturn(reply("<<skip>>"));
-        say(anna, "claude hallo");
-        settle();
-        assertEquals(List.of("jo"), publicLines());
-        assertFalse(windows.isOpen(anna), "nothing was said, no window");
+        assertEquals(List.of(), publicLines());
+        assertTrue(host.toPlayers.isEmpty(), "no grey notice either");
+        assertEquals(List.of(), history(max), "no pair");
+        assertEquals(List.of("ANSWER/skip_outside_continue"), logRows());
+        assertTrue(usage.spentToday() > before, "the call is paid for");
+        assertFalse(windows.isOpen(max), "no window");
         assertTrue(limits.inFlightPlayers().isEmpty());
+        assertEquals(3, limits.availableGlobal(), "the permit is released");
+        assertTrue(
+                diagnostics.lastErrors().get(0).contains("skip_outside_continue"),
+                "visible in /claudechat debug");
+    }
+
+    @Test
+    void skipInDerailIsAFailedAnswerToo() throws Exception {
+        start();
+        dice.rolls.add(0.22); // derail band
+        api.willReturn(reply("<<skip>>"));
+        say(max, "claude hallo");
+        settle();
+        assertEquals(List.of(), publicLines());
+        assertEquals(List.of(), history(max));
+        assertEquals(List.of("DERAIL/skip_outside_continue"), logRows());
+        assertFalse(windows.isOpen(max));
+    }
+
+    @Test
+    void skipOutsideContinueKeepsTheRefuseFlag() throws Exception {
+        start();
+        dice.rolls.add(0.05);
+        ask(max, Channel.PUBLIC, Q);
+        settle();
+        assertEquals(MoodService.Flag.REFUSED, mood.snapshot().get(0).flag());
+        clock.now = clock.now.plusSeconds(10);
+        api.willReturn(reply("<<skip>>")); // no roll scripted: ANSWER without rolling
+        ask(max, Channel.PUBLIC, "claude bitte");
+        settle();
+        assertEquals(MoodService.Flag.REFUSED, mood.snapshot().get(0).flag(), "flag survives");
+        clock.now = clock.now.plusSeconds(10);
+        api.willReturn(reply("na gut"));
+        ask(max, Channel.PUBLIC, "claude bitte");
+        settle();
+        assertTrue(api.requests.get(1).userTurn().startsWith("[mode: ANSWER]"));
+        assertEquals(
+                List.of("REFUSE/local", "ANSWER/skip_outside_continue", "ANSWER/ok"), logRows());
+        assertTrue(mood.snapshot().stream().noneMatch(st -> st.flag() != null));
+    }
+
+    @Test
+    void skipOutsideContinueKeepsTheRedirectFlag() throws Exception {
+        host.online.put(UUID.randomUUID(), "_Sanax");
+        start();
+        dice.rolls.add(0.15);
+        dice.rolls.add(0.0);
+        ask(max, Channel.PUBLIC, Q);
+        settle();
+        assertEquals(MoodService.Flag.REDIRECTED, mood.snapshot().get(0).flag());
+        clock.now = clock.now.plusSeconds(10);
+        api.willReturn(reply("<<skip>>"));
+        ask(max, Channel.PUBLIC, "claude nochmal");
+        settle();
+        assertEquals(MoodService.Flag.REDIRECTED, mood.snapshot().get(0).flag(), "flag survives");
+        clock.now = clock.now.plusSeconds(10);
+        api.willReturn(reply("ok"));
+        ask(max, Channel.PUBLIC, "claude nochmal");
+        settle();
+        assertTrue(api.requests.get(1).userTurn().startsWith("[mode: ANSWER]"));
+        assertEquals(
+                List.of("REDIRECT/local", "ANSWER/skip_outside_continue", "ANSWER/ok"), logRows());
     }
 
     @Test

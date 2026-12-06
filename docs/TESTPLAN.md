@@ -132,6 +132,7 @@ Automatisch geprüft: `ChatServiceTest` (Gesprächsfenster, REFUSE mit Folgeanfr
 - [ ] Gespräch: "claude wie geht's" und danach, ohne "claude", "und bei dir?": Claude antwortet. Wenige Sekunden später noch eine Nachricht: Claude antwortet wieder. Nach 60 s ohne Nachricht ist das Fenster zu: eine Nachricht ohne "claude" bekommt keine Antwort.
 - [ ] Im Fenster schreibt der Spieler an jemand anderen ("Max komm mal"): Claude bleibt still und das Fenster ist danach zu. "Maxi" (wenn ein Max online ist) beendet es nicht. Auch wenn ein Spieler mit "_" im Namen erwähnt wird, wird er erkannt.
 - [ ] Im Fenster eine Nachricht, die nicht an Claude geht ("komm dc"): Claude bleibt meistens still (Skip). Es erscheint nie ein `<<skip>>` im Chat.
+- [ ] Ein `<<skip>>` in einer normalen Antwort (ANSWER/DERAIL) erscheint nie im Chat und erzeugt auch keine Systemmeldung. `/claudechat debug` zeigt `skip_outside_continue` unter den letzten Fehlern.
 - [ ] Nach 8 Antworten im Fenster ist es zu. Eine neue Nachricht mit "claude" startet es wieder.
 - [ ] Eine zweite Person schreibt im Fenster eines anderen Spielers ohne "claude": keine Reaktion von Claude.
 - [ ] Beim Verlassen des Servers (und bei `/claudechat reset`) endet das Fenster.

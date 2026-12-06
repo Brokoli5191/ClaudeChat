@@ -322,8 +322,8 @@ public final class ChatService {
         AtomicBoolean permitHeld = new AtomicBoolean();
         if (!local) {
             if (!limits.tryAcquireGlobal()) {
-                // The request never reached the model, so it must not count as a plead attempt
-                // or use up the "answered after redirect" flag.
+                // The request never reached the model, so it must not use up the pending
+                // REFUSE/REDIRECT flag (the mood goes back to the checkpoint).
                 mood.restore(id, saved);
                 systemMessage(request, config.get().messages().busy());
                 release.run();
@@ -573,6 +573,18 @@ public final class ChatService {
                     logRequest(request, Mode.CONTINUE, "skip", ok.usage(), cost);
                     diagnostics.skip();
                     windows.close(request.playerId());
+                    release.run();
+                    return;
+                }
+                if (!cont && parsed.skip() && !ok.localRefusal()) {
+                    // <<skip>> only exists in CONTINUE (spec 3.2). Anywhere else the reply is a
+                    // failed answer: nothing is sent, no pair, no window. The call was paid for,
+                    // the mood goes back to the checkpoint so a REFUSE/REDIRECT flag stays.
+                    mood.restore(request.playerId(), saved);
+                    diagnostics.error(
+                            "skip_outside_continue (" + decision.mode() + ", request " + ok.requestId() + ")");
+                    log.fine("<<skip>> in a " + decision.mode() + " reply, request " + ok.requestId());
+                    logRequest(request, decision.mode(), "skip_outside_continue", ok.usage(), cost);
                     release.run();
                     return;
                 }
