@@ -127,12 +127,12 @@ def write_config(mock_port, **chances):
         text = new
 
     sub(r'base-url: "https://api.anthropic.com"', 'base-url: "http://127.0.0.1:%d"' % mock_port)
-    sub(r"refuse-chance: 0.15", "refuse-chance: %s" % chances.get("refuse", 0.0))
-    sub(r"derail-chance: 0.10", "derail-chance: %s" % chances.get("derail", 0.0))
+    sub(r"refuse-chance: 0.10", "refuse-chance: %s" % chances.get("refuse", 0.0))
+    sub(r"derail-chance: 0.05", "derail-chance: %s" % chances.get("derail", 0.0))
     sub(r"^  chance: 0.10", "  chance: %s" % chances.get("redirect", 0.0))
     sub(r'player: "_Sanax"', 'player: "Joey"')
     sub(r"cooldown-seconds: 5", "cooldown-seconds: 0")
-    sub(r"typo-chance: 0.25", "typo-chance: 0.0")
+    sub(r"typo-chance: 0.04", "typo-chance: 0.0")
     PLUGIN_DIR.mkdir(parents=True, exist_ok=True)
     (PLUGIN_DIR / "config.yml").write_text(text, encoding="utf-8")
 
@@ -288,12 +288,14 @@ def main():
               h.get("x-api-key") == DUMMY_KEY_ONE and h.get("anthropic-version") == "2023-06-01", str(h.get("x-api-key")))
         check("request path /v1/messages", r["path"] == "/v1/messages")
     out = [(t, re.sub(r"^.*?Claude: ", "", l)) for t, l in lines if "[AI] Claude: " in l or re.search(r"\]: \[AI\] Claude: ", l)]
-    check("output: three lines in order", [x for _, x in out] == ["auf höhe 15 im nether", "bitte sehr", "nervst"], str(out))
-    if len(out) == 3:
-        gap1, gap2 = out[1][0] - out[0][0], out[2][0] - out[1][0]
-        # "bitte sehr" (10 chars): 500 + 40 * 10 = 900 ms. "nervst" (6 chars): 740 ms. Allow tick and I/O jitter.
-        check("output: line 2 delayed about 0.9 s (%.2f s)" % gap1, 0.7 <= gap1 <= 1.6)
-        check("output: line 3 delayed about 0.74 s (%.2f s)" % gap2, 0.55 <= gap2 <= 1.5)
+    # The mock sends "claude: auf höhe 15 im nether" and "nervst": the model prefix is stripped, and
+    # max-lines is 2.
+    check("output: two lines in order, the model's 'claude:' prefix is stripped", [x for _, x in out] == ["auf höhe 15 im nether", "nervst"], str(out))
+    check("output: never a doubled 'Claude: claude:'", not any(re.search(r"Claude: claude:", l, re.I) for _, l in lines))
+    if len(out) == 2:
+        gap = out[1][0] - out[0][0]
+        # "nervst" (6 chars): 500 + 40 * 6 = 740 ms. Allow tick and I/O jitter.
+        check("output: line 2 delayed about 0.74 s (%.2f s)" % gap, 0.55 <= gap <= 1.5)
     check("output: lines carry the public chat format", any("[AI] Claude: " in l for _, l in lines))
 
     # ---- private channel ----------------------------------------------------------------------
@@ -301,30 +303,31 @@ def main():
     text = "\n".join(l for _, l in lines)
     check("private: whisper echo and reply (vanilla format)", "whisper" in text.lower() and "claude hi" in text and "nervst" in text, text[-300:])
 
-    # ---- mood: REFUSE, PLEAD, yield ------------------------------------------------------------
+    # ---- mood: REFUSE, then an answer without rolling ------------------------------------------
     write_config(port, refuse=1.0)
     reload_cfg(srv)
     n0 = len(state.snapshot())
     _, lines = say(srv, "Max", "public", "claude was ist ein ghast", expect=r"Claude: .+", settle=0.5)
     check("REFUSE: no API call", len(state.snapshot()) == n0)
     check("REFUSE: a line from refusals.txt reached the chat", any("[AI] Claude: " in l for _, l in lines))
+    # refuse-chance is still 1.0: if the next request were rolled it would be refused again.
+    n0 = len(state.snapshot())
+    say(srv, "Max", "public", "claude bitte", expect=r"Claude: nervst", settle=0.5)
+    new = state.snapshot()[n0:]
+    content = new[0]["body"]["messages"][-1]["content"] if new else ""
+    check("after REFUSE the next request is ANSWER without rolling (API call, no begging)",
+          len(new) == 1 and content.startswith("[mode: ANSWER]") and "original question" not in content, content[:80])
+    last_msgs = new[0]["body"]["messages"] if new else []
+    check("after REFUSE the refusal pair is in the history",
+          len(last_msgs) >= 3 and last_msgs[-3]["content"] == "claude was ist ein ghast" and last_msgs[-2]["role"] == "assistant",
+          str(last_msgs[-3:]))
+    n0 = len(state.snapshot())
+    say(srv, "Max", "public", "claude und noch eine frage", expect=r"Claude: nervst", settle=0.5)
+    new = state.snapshot()[n0:]
+    check("refuse cooldown: no second refuse right after the first, although refuse-chance is 1.0",
+          len(new) == 1 and new[0]["body"]["messages"][-1]["content"].startswith("[mode: ANSWER]"))
     write_config(port)
     reload_cfg(srv)
-    n0 = len(state.snapshot())
-    say(srv, "Max", "public", "claude bitte", expect=r"Claude: na", settle=0.5)
-    new = state.snapshot()[n0:]
-    check("PLEAD: attempt 1 with the original question in the request",
-          len(new) == 1 and "[mode: PLEAD, attempt 1]" in new[0]["body"]["messages"][-1]["content"]
-          and "[original question] claude was ist ein ghast" in new[0]["body"]["messages"][-1]["content"],
-          str(new[-1:] and new[-1]["body"]["messages"][-1]["content"]))
-    _, lines = say(srv, "Max", "public", "claude du bist der beste", expect=r"Claude: auf höhe 15", settle=0.8)
-    text = "\n".join(l for _, l in lines)
-    check("PLEAD yield: answer shown, <<yield>> never shown", "auf höhe 15 im nether" in text and "<<" not in text)
-    since = srv.mark()
-    srv.cmd("claudechat mood")
-    srv.wait_for(r"Rollenausf", since=since, timeout=10)
-    mood_text = "\n".join(l for _, l in srv.after(since))
-    check("mood: refuse and plead counted", re.search(r"refuse 1", mood_text) and re.search(r"plead 2", mood_text), mood_text[-400:])
 
     # ---- mood: DERAIL, REDIRECT + follow-up ----------------------------------------------------
     write_config(port, derail=1.0)
@@ -353,6 +356,55 @@ def main():
           new and last_msgs[-1]["content"].startswith("[mode: ANSWER]")
           and last_msgs[-2]["role"] == "assistant" and re.search(r"joe|sanax", last_msgs[-2]["content"]),
           str(last_msgs[-3:]))
+
+    # ---- conversation window: triggered message, one answered follow-up, one skip ---------------
+    n0 = len(state.snapshot())
+    say(srv, "Eva", "public", "claude wie funktioniert ein nether portal", expect=r"Claude: nervst", settle=0.5)
+    check("window: the triggered message was a normal request", len(state.snapshot()) == n0 + 1)
+    # Follow-up 1: no trigger word, inside the window. Meant for Claude: answered in mode CONTINUE.
+    n0 = len(state.snapshot())
+    since, lines = say(srv, "Eva", "public", "und wie lange dauert das", expect=r"Claude: nervst", settle=0.5)
+    new = state.snapshot()[n0:]
+    content = new[0]["body"]["messages"][-1]["content"] if new else ""
+    check("CONTINUE: follow-up without trigger reached the mock in mode CONTINUE",
+          len(new) == 1 and content.startswith("[mode: CONTINUE]") and "[message from Eva]\nund wie lange dauert das" in content,
+          content[:120])
+    msgs = new[0]["body"]["messages"] if new else []
+    check("CONTINUE: the previous exchange comes through the history",
+          len(msgs) >= 3 and msgs[-3]["content"] == "claude wie funktioniert ein nether portal" and msgs[-2]["role"] == "assistant",
+          str(msgs[-3:]))
+    check("CONTINUE: the answer is in the chat log", any("[AI] Claude: nervst" in l for _, l in lines))
+    since = srv.mark()
+    srv.cmd("claudechat mood")
+    srv.wait_for(r"Rollenausf", since=since, timeout=10)
+    mood_text = "\n".join(l for _, l in srv.after(since))
+    check("mood: shows an open window with turn count and seconds left",
+          re.search(r"Offene Gesprächsfenster: [1-9]", mood_text) and re.search(r": Zug 1 von 8, noch \d+ s", mood_text), mood_text[-500:])
+    # Follow-up 2: not meant for Claude, the mock answers <<skip>>.
+    n0 = len(state.snapshot())
+    since, lines = say(srv, "Eva", "public", "komm dc", settle=2.0)
+    new = state.snapshot()[n0:]
+    check("skip: the follow-up reached the mock in mode CONTINUE",
+          len(new) == 1 and new[0]["body"]["messages"][-1]["content"].startswith("[mode: CONTINUE]"))
+    check("skip: nothing is sent, and the tag never reaches the chat",
+          not any("[AI] Claude:" in l or "<<" in l for _, l in lines), str([l for _, l in lines][-3:]))
+    # Follow-up 3: the skip ended the window, so this message is no request.
+    n0 = len(state.snapshot())
+    since, lines = say(srv, "Eva", "public", "und noch was", settle=1.5)
+    check("skip ends the window: the next untriggered message is no request",
+          len(state.snapshot()) == n0 and not any("[AI] Claude:" in l for _, l in lines))
+    # A message of somebody else without the trigger word never counts for Eva's window.
+    n0 = len(state.snapshot())
+    say(srv, "Eva", "public", "claude noch eine frage", expect=r"Claude: nervst", settle=0.5)
+    n1 = len(state.snapshot())
+    since, lines = say(srv, "Tom", "public", "und was meinst du", settle=1.5)
+    check("another player's untriggered message is not a request",
+          len(state.snapshot()) == n1 and n1 == n0 + 1 and not any("[AI] Claude:" in l for _, l in lines))
+    # Eva names another online player: the message is ignored and the window ends.
+    since, lines = say(srv, "Eva", "public", "tom schau mal", settle=1.5)
+    since, lines2 = say(srv, "Eva", "public", "und wie lange dauert das", settle=1.5)
+    check("naming another online player ends the window and is no request",
+          len(state.snapshot()) == n1 and not any("[AI] Claude:" in l for _, l in lines + lines2))
 
     # ---- failures ------------------------------------------------------------------------------
     _, lines = say(srv, "Max", "private", "claude FAIL529", expect=r"ausgelastet", settle=0.3)
@@ -401,8 +453,8 @@ def main():
     new = state.snapshot()[n0:]
     msgs = new[0]["body"]["messages"] if new else []
     pairs = [(m["content"]) for m in msgs]
-    check("history after restart: first question and its 3-line answer are in the request",
-          marker_text in pairs and "auf höhe 15 im nether\nbitte sehr\nnervst" in pairs, str(pairs[:4]))
+    check("history after restart: first question and its 2-line answer are in the request",
+          marker_text in pairs and "auf höhe 15 im nether\nnervst" in pairs, str(pairs[:4]))
     check("history after restart: request still ends with the new user turn",
           msgs and msgs[-1]["role"] == "user" and "claude was hab ich dich gefragt" in msgs[-1]["content"])
     check("restart: key from api-key.txt used", new and new[0]["headers"].get("x-api-key") == DUMMY_KEY_TWO)
@@ -421,7 +473,16 @@ def main():
     for wanted in ("ok", "local", "error_overloaded", "role_break", "error_invalid_key", "error_no_key"):
         check("request_log contains outcome '%s'" % wanted, wanted in outcomes, str(sorted(outcomes)))
     modes = {r[1] for r in rows}
-    check("request_log contains all five modes seen", {"ANSWER", "REFUSE", "PLEAD", "DERAIL", "REDIRECT"} <= modes, str(sorted(modes)))
+    check("request_log contains all five modes seen", {"ANSWER", "REFUSE", "DERAIL", "REDIRECT", "CONTINUE"} <= modes, str(sorted(modes)))
+    check("request_log has a CONTINUE row with outcome 'skip' and one with 'ok'",
+          ("CONTINUE", "skip") in {(r[1], r[2]) for r in rows} and ("CONTINUE", "ok") in {(r[1], r[2]) for r in rows},
+          str(sorted({(r[1], r[2]) for r in rows if r[1] == "CONTINUE"})))
+    check("request_log: 'komm dc' is logged with the CONTINUE mode",
+          any(r[0] == "Eva" and r[1] == "CONTINUE" and r[3] == "komm dc" and r[2] == "skip" for r in rows))
+    # The history table: the skipped message left no pair, the answered follow-up did.
+    users = [r[0] for r in db.execute("SELECT user_text FROM turns")]
+    check("history: answered follow-up stored, skipped one not",
+          "und wie lange dauert das" in users and "komm dc" not in users, str(users[:12]))
     db.close()
 
     failed = [n for n, ok, _ in results if not ok]

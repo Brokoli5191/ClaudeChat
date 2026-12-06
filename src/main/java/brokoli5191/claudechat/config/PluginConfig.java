@@ -17,6 +17,7 @@ public record PluginConfig(
         ChatFormat chatFormat,
         Output output,
         Mood mood,
+        Conversation conversation,
         Redirect redirect,
         Events events,
         List<String> roleBreakPatterns,
@@ -52,9 +53,9 @@ public record PluginConfig(
             boolean enabled,
             double refuseChance,
             double derailChance,
-            int refuseCooldownMinutes,
-            int sulkTimeoutMinutes,
-            int forceYieldAfter) {}
+            int refuseCooldownMinutes) {}
+
+    public record Conversation(int windowSeconds, int maxTurns) {}
 
     public record RedirectTarget(String player, Map<String, Double> aliases) {}
 
@@ -204,9 +205,9 @@ public record PluginConfig(
                             bool("mood.enabled"),
                             dbl("mood.refuse-chance"),
                             dbl("mood.derail-chance"),
-                            integer("mood.refuse-cooldown-minutes"),
-                            integer("mood.sulk-timeout-minutes"),
-                            integer("mood.force-yield-after")),
+                            integer("mood.refuse-cooldown-minutes")),
+                    new Conversation(
+                            integer("conversation.window-seconds"), integer("conversation.max-turns")),
                     new Redirect(dbl("redirect.chance"), targets()),
                     new Events(
                             integer("events.lines"),

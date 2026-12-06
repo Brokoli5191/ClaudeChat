@@ -11,8 +11,12 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerQuitEvent;
 
-/** Public trigger: the word "claude" in a chat message. Never cancels the message. */
+/**
+ * Public trigger: the word "claude" in a chat message, or an untriggered message inside the
+ * player's conversation window. Never cancels the message.
+ */
 public final class ChatTriggerListener implements Listener {
 
     private final ClaudeChatPlugin plugin;
@@ -31,9 +35,13 @@ public final class ChatTriggerListener implements Listener {
         Player p = event.getPlayer();
         // handle() snapshots the context synchronously, so the message is added afterwards and
         // does not show up twice in the prompt.
-        if (plugin.pluginConfig().triggers().chatWord() && ChatTrigger.matches(text)) {
-            chat.handle(new ClaudeRequest(p.getUniqueId(), p.getName(), text, Channel.PUBLIC));
-        }
+        // The routing (trigger word, else open window) lives in ChatService.handlePublic.
+        chat.handlePublic(new ClaudeRequest(p.getUniqueId(), p.getName(), text, Channel.PUBLIC));
         context.add(p.getName(), text);
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        chat.playerQuit(event.getPlayer().getUniqueId());
     }
 }

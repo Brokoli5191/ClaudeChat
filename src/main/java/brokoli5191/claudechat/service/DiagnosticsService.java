@@ -27,6 +27,7 @@ public final class DiagnosticsService {
     private LocalDate day;
     private final Map<Mode, Integer> modes = new EnumMap<>(Mode.class);
     private int roleBreaks;
+    private int skips;
     private final Deque<String> errors = new ArrayDeque<>();
     private final Deque<Long> latencies = new ArrayDeque<>();
 
@@ -38,6 +39,12 @@ public final class DiagnosticsService {
     public synchronized void mode(Mode mode) {
         rollover();
         modes.merge(mode, 1, Integer::sum);
+    }
+
+    /** A CONTINUE request that the model answered with {@code <<skip>>}. */
+    public synchronized void skip() {
+        rollover();
+        skips++;
     }
 
     public synchronized void roleBreak() {
@@ -63,6 +70,11 @@ public final class DiagnosticsService {
         return out;
     }
 
+    public synchronized int skipsToday() {
+        rollover();
+        return skips;
+    }
+
     public synchronized int roleBreaksToday() {
         rollover();
         return roleBreaks;
@@ -86,6 +98,7 @@ public final class DiagnosticsService {
             day = now;
             modes.clear();
             roleBreaks = 0;
+            skips = 0;
         }
     }
 }

@@ -21,10 +21,8 @@ class PromptBuilderTest {
                 PromptBuilder.buildUserTurn(
                         new PromptBuilder.Turn(
                                 Mode.ANSWER,
-                                0,
                                 List.of("14:02 Max died: lava"),
                                 List.of("<Max> wer hat meine truhe", "<Claude> ich nd"),
-                                null,
                                 "Max",
                                 Channel.PUBLIC,
                                 "claude du bist der beste"));
@@ -40,36 +38,26 @@ class PromptBuilderTest {
         String t =
                 PromptBuilder.buildUserTurn(
                         new PromptBuilder.Turn(
-                                Mode.DERAIL, 0, List.of(), List.of("<A> b"), null, "Max", Channel.PRIVATE, "hi"));
+                                Mode.DERAIL, List.of(), List.of("<A> b"), "Max", Channel.PRIVATE, "hi"));
         assertEquals("[mode: DERAIL]\n[private message from Max]\nhi", t);
     }
 
     @Test
-    void pleadShowsAttemptAndOriginalQuestion() {
+    void continueShowsTheModeAndNothingElseSpecial() {
         String t =
                 PromptBuilder.buildUserTurn(
                         new PromptBuilder.Turn(
-                                Mode.PLEAD,
-                                2,
+                                Mode.CONTINUE,
                                 List.of(),
-                                List.of(),
-                                "claude wie bekomm ich netherite",
+                                List.of("<Max> claude hallo", "<Claude> hi"),
                                 "Max",
                                 Channel.PUBLIC,
-                                "bitte"));
+                                "und wie gehts"));
         assertEquals(
-                "[mode: PLEAD, attempt 2]\n[original question] claude wie bekomm ich netherite\n"
-                        + "[message from Max]\nbitte",
+                "[mode: CONTINUE]\n[recent chat]\n<Max> claude hallo\n<Claude> hi\n"
+                        + "[message from Max]\nund wie gehts",
                 t);
-    }
-
-    @Test
-    void forcedYieldHasNoAttemptNumber() {
-        String t =
-                PromptBuilder.buildUserTurn(
-                        new PromptBuilder.Turn(
-                                Mode.FORCED_YIELD, 6, List.of(), List.of(), "q", "Max", Channel.PUBLIC, "m"));
-        assertTrue(t.startsWith("[mode: FORCED_YIELD]\n[original question] q\n"));
+        assertFalse(t.contains("[original question]"));
     }
 
     @Test

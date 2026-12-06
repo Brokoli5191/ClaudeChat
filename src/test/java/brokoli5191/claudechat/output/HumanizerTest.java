@@ -48,7 +48,7 @@ class HumanizerTest {
 
     @Test
     void typoHitsAnEligibleWordAndKeepsFirstLetter() {
-        String line = "wirklich komisch gerade";
+        String line = "das ist wirklich komisch gerade";
         boolean changed = false;
         for (long seed = 0; seed < 200; seed++) {
             String r = make(0.0, 0.0, 1.0, seed, List.of()).humanize(line);
@@ -79,7 +79,7 @@ class HumanizerTest {
 
     @Test
     void playerNameWithPunctuationIsProtected() {
-        String line = "ja Brokoli5191, Steve!";
+        String line = "ja Brokoli5191, Steve! ok ja";
         for (long seed = 0; seed < 500; seed++) {
             String r = make(0.0, 0.0, 1.0, seed, List.of("Steve", "Brokoli5191")).humanize(line);
             assertEquals(line, r);
@@ -99,7 +99,7 @@ class HumanizerTest {
 
     @Test
     void typoVariantDistributionRoughlyMatches() {
-        String line = "wirklich komisch gerade";
+        String line = "das ist wirklich komisch gerade";
         int neighborOrSwapOrOmitOrDouble = 0;
         int longer = 0;
         int shorter = 0;
@@ -121,9 +121,43 @@ class HumanizerTest {
     }
 
     @Test
+    void linesWithFewerThanFourWordsNeverGetATypo() {
+        // Every word is eligible on its own, only the line is too short.
+        for (String line : new String[] {"wirklich", "wirklich komisch", "wirklich komisch gerade"}) {
+            for (long seed = 0; seed < 500; seed++) {
+                assertEquals(line, make(0.0, 0.0, 1.0, seed, List.of()).humanize(line), line);
+            }
+        }
+    }
+
+    @Test
+    void aLineOfExactlyFourWordsCanGetATypo() {
+        String line = "wirklich komisch gerade heute";
+        boolean changed = false;
+        for (long seed = 0; seed < 200; seed++) {
+            if (!make(0.0, 0.0, 1.0, seed, List.of()).humanize(line).equals(line)) changed = true;
+        }
+        assertTrue(changed);
+    }
+
+    @Test
+    void typoRateFollowsTheChanceWithASeededRandom() {
+        java.util.random.RandomGenerator rng = new Random(2026);
+        Humanizer h =
+                new Humanizer(new PluginConfig.Humanize(true, 0.0, 0.0, 0.04), (Random) rng, () -> List.of());
+        String line = "das ist wirklich komisch gerade";
+        int n = 50_000;
+        int typos = 0;
+        for (int i = 0; i < n; i++) {
+            if (!h.humanize(line).equals(line)) typos++;
+        }
+        assertEquals(0.04, typos / (double) n, 0.005);
+    }
+
+    @Test
     void sameSeedIsReproducible() {
-        String a = make(0.95, 1.0, 0.5, 42, List.of()).humanize("Das ist wirklich komisch.");
-        String b = make(0.95, 1.0, 0.5, 42, List.of()).humanize("Das ist wirklich komisch.");
+        String a = make(0.95, 1.0, 0.5, 42, List.of()).humanize("Das ist wirklich sehr komisch.");
+        String b = make(0.95, 1.0, 0.5, 42, List.of()).humanize("Das ist wirklich sehr komisch.");
         assertEquals(a, b);
         assertNotEquals("", a);
     }

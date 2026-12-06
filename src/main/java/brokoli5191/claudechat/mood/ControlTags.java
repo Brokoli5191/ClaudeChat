@@ -6,17 +6,17 @@ import java.util.regex.Pattern;
 public final class ControlTags {
 
     private static final Pattern TAG = Pattern.compile("<<[^<>\\n]*>>");
+    private static final Pattern SKIP = Pattern.compile("(?i)<<\\s*skip\\s*>>");
 
-    /** The reply without control tags, and whether it began with the line {@code <<yield>>}. */
-    public record Parsed(String text, boolean yield) {}
+    /** The reply without control tags, and whether it contained {@code <<skip>>} anywhere. */
+    public record Parsed(String text, boolean skip) {}
 
     private ControlTags() {}
 
     public static Parsed parse(String raw) {
         if (raw == null) return new Parsed("", false);
-        String firstLine = raw.stripLeading().lines().findFirst().orElse("").strip();
-        boolean yield = firstLine.equalsIgnoreCase("<<yield>>");
+        boolean skip = SKIP.matcher(raw).find();
         String stripped = TAG.matcher(raw).replaceAll("");
-        return new Parsed(stripped.strip(), yield);
+        return new Parsed(stripped.strip(), skip);
     }
 }

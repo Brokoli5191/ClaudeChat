@@ -17,6 +17,9 @@ import java.util.regex.Pattern;
 /** Per-line post-processing that makes the text look typed by a person (spec 4). */
 public final class Humanizer {
 
+    /** Typos only in lines of at least this many words (spec 4). */
+    static final int MIN_TYPO_WORDS = 4;
+
     private static final Pattern TOKEN = Pattern.compile("\\S+");
     private static final Map<Character, String> NEIGHBORS = buildNeighbors();
 
@@ -44,10 +47,17 @@ public final class Humanizer {
                 && random.nextDouble() < cfg.stripFinalPeriodChance()) {
             s = s.substring(0, s.length() - 1).stripTrailing();
         }
-        if (random.nextDouble() < cfg.typoChance()) {
+        if (wordCount(s) >= MIN_TYPO_WORDS && random.nextDouble() < cfg.typoChance()) {
             s = typo(s);
         }
         return s;
+    }
+
+    static int wordCount(String s) {
+        int n = 0;
+        Matcher m = TOKEN.matcher(s);
+        while (m.find()) n++;
+        return n;
     }
 
     /** All caps with at least three letters: shouting is intentional. */

@@ -21,6 +21,10 @@ class DiagnosticsServiceTest {
         d.mode(Mode.ANSWER);
         d.mode(Mode.REFUSE);
         d.roleBreak();
+        d.mode(Mode.CONTINUE);
+        d.skip();
+        assertEquals(1, d.modesToday().get(Mode.CONTINUE));
+        assertEquals(1, d.skipsToday());
         assertEquals(2, d.modesToday().get(Mode.ANSWER));
         assertEquals(0, d.modesToday().get(Mode.DERAIL));
         assertEquals(1, d.roleBreaksToday());
@@ -28,6 +32,7 @@ class DiagnosticsServiceTest {
         clock.now = Instant.parse("2026-12-05T23:30:00Z");
         assertEquals(0, d.modesToday().get(Mode.ANSWER));
         assertEquals(0, d.roleBreaksToday());
+        assertEquals(0, d.skipsToday());
     }
 
     @Test

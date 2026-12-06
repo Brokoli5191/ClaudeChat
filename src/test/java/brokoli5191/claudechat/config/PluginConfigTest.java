@@ -29,8 +29,18 @@ class PluginConfigTest {
         assertEquals("https://api.anthropic.com", c.api().baseUrl());
         assertEquals("low", c.api().effort());
         assertEquals(java.util.List.of("msg", "tell", "w"), c.triggers().msgAliases());
-        assertEquals(3, c.output().maxLines());
-        assertEquals(0.15, c.mood().refuseChance());
+        assertEquals(2, c.output().maxLines());
+        assertEquals(0.10, c.mood().refuseChance());
+        assertEquals(0.05, c.mood().derailChance());
+        assertEquals(10, c.mood().refuseCooldownMinutes());
+        assertEquals(0.10, c.redirect().chance());
+        assertEquals(60, c.conversation().windowSeconds());
+        assertEquals(8, c.conversation().maxTurns());
+        assertEquals(0.04, c.humanize().typoChance());
+        assertFalse(c.events().joinQuit());
+        assertFalse(c.events().sleep());
+        assertTrue(c.events().deaths());
+        assertTrue(c.events().advancements());
         assertEquals("_Sanax", c.redirect().targets().get(0).player());
         assertEquals(0.8, c.redirect().targets().get(0).aliases().get("joe"));
         assertEquals(7, c.roleBreakPatterns().size());
@@ -42,6 +52,52 @@ class PluginConfigTest {
         assertTrue(c.messages().budgetAdmin().contains("{limit}"));
         assertTrue(c.systemPrompt().contains("{server_version}"));
         assertTrue(c.systemPrompt().contains("Boundaries:"));
+    }
+
+    private static String golden() throws Exception {
+        try (var in = PluginConfigTest.class.getResourceAsStream("/kernprompt.txt")) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test
+    void systemPromptEqualsTheGoldenText() throws Exception {
+        var y = bundled();
+        // As parsed from the YAML block scalar, a trailing newline difference does not matter.
+        assertEquals(golden().stripTrailing(), PluginConfig.from(y, y).systemPrompt().stripTrailing());
+        assertEquals(golden().stripTrailing(), y.getString("system-prompt").stripTrailing());
+    }
+
+    @Test
+    void systemPromptUsesTheServerVersionPlaceholderOfTheBuilder() throws Exception {
+        var y = bundled();
+        String built =
+                brokoli5191.claudechat.service.PromptBuilder.buildSystem(
+                        PluginConfig.from(y, y).systemPrompt(), "26.3", "P", "K");
+        assertFalse(built.contains("{server_version}"));
+        assertTrue(built.contains("running version 26.3."));
+    }
+
+    @Test
+    void specSection51ContainsTheGoldenTextVerbatim() throws Exception {
+        String spec = java.nio.file.Files.readString(java.nio.file.Path.of("docs/SPEC.md"));
+        assertTrue(spec.contains(golden().strip()));
+    }
+
+    @Test
+    void removedKeysAreGoneFromTheBundledConfig() throws Exception {
+        var y = bundled();
+        assertFalse(y.contains("mood.sulk-timeout-minutes"));
+        assertFalse(y.contains("mood.force-yield-after"));
+        String raw;
+        try (var in = PluginConfigTest.class.getResourceAsStream("/config.yml")) {
+            raw = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        for (String gone : new String[] {"sulk", "force-yield", "yield", "PLEAD", "FORCED_YIELD"}) {
+            assertFalse(raw.contains(gone), gone);
+        }
+        assertTrue(y.contains("conversation.window-seconds"));
+        assertTrue(y.contains("conversation.max-turns"));
     }
 
     @Test

@@ -224,9 +224,16 @@ public final class MemoryService implements AutoCloseable {
     /** Waits up to 5 seconds for pending writes, then closes the database. */
     @Override
     public void close() {
+        close(java.time.Duration.ofSeconds(5));
+    }
+
+    /** Waits up to {@code wait} for pending writes (they are cancelled after that), then closes. */
+    public void close(java.time.Duration wait) {
         executor.shutdown();
         try {
-            if (!executor.awaitTermination(5, TimeUnit.SECONDS)) executor.shutdownNow();
+            if (!executor.awaitTermination(Math.max(0L, wait.toNanos()), TimeUnit.NANOSECONDS)) {
+                executor.shutdownNow();
+            }
         } catch (InterruptedException e) {
             executor.shutdownNow();
             Thread.currentThread().interrupt();

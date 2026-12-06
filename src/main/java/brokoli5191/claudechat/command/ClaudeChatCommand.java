@@ -9,6 +9,7 @@ import brokoli5191.claudechat.service.ChannelContext;
 import brokoli5191.claudechat.mood.Mode;
 import brokoli5191.claudechat.mood.MoodService;
 import brokoli5191.claudechat.service.ChatService;
+import brokoli5191.claudechat.service.ConversationWindows;
 import brokoli5191.claudechat.service.DiagnosticsService;
 import brokoli5191.claudechat.service.MemoryService;
 import brokoli5191.claudechat.service.PlayerNames;
@@ -205,7 +206,10 @@ public final class ClaudeChatCommand {
         UUID id = host.registerSimulated(name, sender);
         plugin.getLogger()
                 .info("[simulate] " + name + " (" + channel.name().toLowerCase(Locale.ROOT) + "): " + text);
-        chat.handle(new ClaudeRequest(id, name, text, channel));
+        ClaudeRequest request = new ClaudeRequest(id, name, text, channel);
+        // Same routing as real chat: trigger word, else an open conversation window.
+        if (channel == Channel.PUBLIC) chat.handlePublic(request);
+        else chat.handle(request);
         // A real chat line enters the public context after the request, see ChatTriggerListener.
         if (channel == Channel.PUBLIC) context.add(name, text);
         return Command.SINGLE_SUCCESS;
@@ -338,6 +342,7 @@ public final class ClaudeChatCommand {
 
     private void resetPlayer(CommandSender sender, UUID id, String what) {
         mood.reset(id);
+        chat.windows().close(id);
         memory.deleteHistory(id)
                 .thenAccept(n -> send(sender, what + " wurde gelöscht (" + n + " Einträge)."));
     }
@@ -422,35 +427,65 @@ public final class ClaudeChatCommand {
                                                 : t.name() + " war nicht gesperrt."));
     }
 
+    /** Names of everybody in the mood state or with an open window, resolved off the main thread. */
+    private java.util.concurrent.CompletableFuture<Map<UUID, String>> resolve(
+            List<MoodService.PlayerState> states, List<ConversationWindows.State> wins) {
+        java.util.LinkedHashSet<UUID> ids = new java.util.LinkedHashSet<>();
+        states.forEach(st -> ids.add(st.player()));
+        wins.forEach(w -> ids.add(w.player()));
+        List<UUID> list = List.copyOf(ids);
+        return names.names(list)
+                .thenApply(
+                        resolved -> {
+                            Map<UUID, String> out = new java.util.HashMap<>();
+                            for (int i = 0; i < list.size(); i++) out.put(list.get(i), resolved.get(i));
+                            return out;
+                        });
+    }
+
+    /** REFUSE/REDIRECT flags, refuse cooldowns and open conversation windows as grey lines. */
+    private static List<String> stateLines(
+            List<MoodService.PlayerState> states,
+            List<ConversationWindows.State> wins,
+            Map<UUID, String> nameOf) {
+        List<String> lines = new ArrayList<>();
+        lines.add("Laune-Zustände:");
+        if (states.isEmpty()) lines.add("Keine offenen Flags, keine Refuse-Cooldowns.");
+        for (var s : states) {
+            List<String> parts = new ArrayList<>();
+            if (s.flag() == MoodService.Flag.REFUSED) {
+                parts.add("nächste Anfrage wird beantwortet (nach Ablehnung)");
+            } else if (s.flag() == MoodService.Flag.REDIRECTED) {
+                parts.add("nächste Anfrage wird beantwortet (nach Weiterverweis)");
+            }
+            if (s.refuseCooldownMinutesLeft() > 0) {
+                parts.add("Refuse-Cooldown noch " + s.refuseCooldownMinutesLeft() + " min");
+            }
+            lines.add(nameOf.get(s.player()) + ": " + String.join(", ", parts));
+        }
+        lines.add("Offene Gesprächsfenster: " + wins.size());
+        for (var w : wins) {
+            lines.add(
+                    nameOf.get(w.player())
+                            + ": Zug "
+                            + w.turns()
+                            + " von "
+                            + w.maxTurns()
+                            + ", noch "
+                            + w.secondsLeft()
+                            + " s");
+        }
+        return lines;
+    }
+
     private void mood(CommandSender sender) {
         List<MoodService.PlayerState> states = mood.snapshot();
+        List<ConversationWindows.State> wins = chat.windows().snapshot();
         // Names are resolved off the main thread, the output goes through send() (main thread).
-        names.names(states.stream().map(MoodService.PlayerState::player).toList())
+        resolve(states, wins)
                 .thenAccept(
                         resolved -> {
-                            List<String> lines = new ArrayList<>();
-                            lines.add("Laune-Zustände:");
-                            if (states.isEmpty()) {
-                                lines.add("Niemand schmollt, keine offenen Weiterverweise, keine Cooldowns.");
-                            }
-                            for (int i = 0; i < states.size(); i++) {
-                                var s = states.get(i);
-                                StringBuilder b = new StringBuilder(resolved.get(i)).append(": ");
-                                List<String> parts = new ArrayList<>();
-                                if (s.sulking()) {
-                                    parts.add(
-                                            "schmollt seit "
-                                                    + s.sulkMinutes()
-                                                    + " min ("
-                                                    + s.sulkAttempts()
-                                                    + " Versuche)");
-                                }
-                                if (s.redirected()) parts.add("nächste Anfrage wird beantwortet (Weiterverweis)");
-                                if (s.refuseCooldownMinutesLeft() > 0) {
-                                    parts.add("Refuse-Cooldown noch " + s.refuseCooldownMinutesLeft() + " min");
-                                }
-                                lines.add(b.append(String.join(", ", parts)).toString());
-                            }
+                            List<String> lines = stateLines(states, wins, resolved);
                             StringBuilder modes = new StringBuilder("Modi heute: ");
                             boolean first = true;
                             for (Map.Entry<Mode, Integer> e : diagnostics.modesToday().entrySet()) {
@@ -459,6 +494,7 @@ public final class ClaudeChatCommand {
                                 modes.append(e.getKey().name().toLowerCase(Locale.ROOT)).append(' ').append(e.getValue());
                             }
                             lines.add(modes.toString());
+                            lines.add("Davon continue mit skip: " + diagnostics.skipsToday());
                             lines.add("Rollenausfälle heute: " + diagnostics.roleBreaksToday());
                             send(sender, lines.toArray(String[]::new));
                         });
@@ -506,8 +542,15 @@ public final class ClaudeChatCommand {
                                 + " ms, Max "
                                 + lat.stream().mapToLong(Long::longValue).max().orElse(0)
                                 + " ms";
-        names.names(List.copyOf(limits.inFlightPlayers()))
-                .thenCombine(memory.dbSizeBytes(), (inFlight, size) -> {
+        List<MoodService.PlayerState> states = mood.snapshot();
+        List<ConversationWindows.State> wins = chat.windows().snapshot();
+        resolve(states, wins)
+                .thenCompose(
+                        debugNames ->
+                                names.names(List.copyOf(limits.inFlightPlayers()))
+                                        .thenCombine(
+                                                memory.dbSizeBytes(),
+                                                (inFlight, size) -> {
                             List<String> lines = new ArrayList<>();
                             lines.add(
                                     "In-flight: "
@@ -515,6 +558,7 @@ public final class ClaudeChatCommand {
                                             + (inFlight.isEmpty() ? "" : " (" + String.join(", ", inFlight) + ")"));
                             lines.add("Semaphore: " + (max - free) + " von " + max + " belegt");
                             lines.add("Latenz: " + latency);
+                            lines.addAll(stateLines(states, wins, debugNames));
                             List<String> errors = diagnostics.lastErrors();
                             lines.add(errors.isEmpty() ? "Letzte Fehler: keine" : "Letzte Fehler:");
                             for (String e : errors) lines.add("- " + e);
@@ -525,6 +569,6 @@ public final class ClaudeChatCommand {
                                                     : String.format(Locale.ROOT, "%.1f KB", size / 1024.0)));
                             send(sender, lines.toArray(String[]::new));
                             return null;
-                        });
+                                                }));
     }
 }

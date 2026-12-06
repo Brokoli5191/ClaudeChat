@@ -15,6 +15,8 @@ import brokoli5191.claudechat.mood.LinePool;
 import brokoli5191.claudechat.service.BukkitChatHost;
 import brokoli5191.claudechat.service.ChannelContext;
 import brokoli5191.claudechat.service.ChatService;
+import brokoli5191.claudechat.service.ConversationWindows;
+import brokoli5191.claudechat.service.ShutdownBudget;
 import brokoli5191.claudechat.service.DiagnosticsService;
 import brokoli5191.claudechat.service.LimitService;
 import brokoli5191.claudechat.service.MemoryService;
@@ -111,6 +113,8 @@ public final class ClaudeChatPlugin extends JavaPlugin {
         // Pick up what was spent earlier today before a restart (async, never on the main thread).
         String today = usage.today();
         memory.dailyCost(today).thenAccept(amount -> usage.seed(today, amount));
+        ConversationWindows windows =
+                new ConversationWindows(() -> pluginConfig().conversation(), clock);
         LimitService limits = new LimitService(() -> pluginConfig().limits(), clock);
         memory.loadBlocked();
         DiagnosticsService diagnostics = new DiagnosticsService(clock, usage::zone);
@@ -132,6 +136,7 @@ public final class ClaudeChatPlugin extends JavaPlugin {
                         channelContext,
                         eventFeed,
                         mood,
+                        windows,
                         limits,
                         usage,
                         diagnostics,
@@ -161,13 +166,14 @@ public final class ClaudeChatPlugin extends JavaPlugin {
     @Override
     public void onDisable() {
         // Order matters (spec 8). First stop the chat service: no more replies, nothing scheduled,
-        // and wait (bounded) for running API calls so that their cost is booked while the
-        // database is still open. Then close the HTTP client (cancels what is still running and
-        // ends its selector thread). Only then close the database.
-        Duration wait = Duration.ofSeconds(5);
-        if (chatService != null) chatService.shutdown(wait);
-        if (apiClient != null) apiClient.shutdown(Duration.ofMillis(500));
-        if (memory != null) memory.close();
+        // and wait for running API calls so that their cost is booked while the database is still
+        // open. Then close the HTTP client (cancels what is still running and ends its selector
+        // thread). Only then close the database. All steps share one budget of 5 seconds, each
+        // gets what is left of it.
+        ShutdownBudget budget = new ShutdownBudget(Duration.ofSeconds(5));
+        if (chatService != null) budget.step(chatService::shutdown);
+        if (apiClient != null) budget.step(apiClient::shutdown);
+        if (memory != null) budget.step(memory::close);
     }
 
     /** Reads all reloadable files. Only file I/O, safe on any thread. */

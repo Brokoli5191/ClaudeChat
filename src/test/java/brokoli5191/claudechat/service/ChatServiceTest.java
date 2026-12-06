@@ -221,6 +221,7 @@ class ChatServiceTest {
     private UsageService usage;
     private LimitService limits;
     private MoodService mood;
+    private ConversationWindows windows;
     private ChatService chat;
     private SQLiteStorage storage;
 
@@ -265,6 +266,7 @@ class ChatServiceTest {
                         warnings::add,
                         (d, u, c) -> memory.addDailyUsage(d, u, c));
         limits = new LimitService(config::limits, clock);
+        windows = new ConversationWindows(config::conversation, clock);
         mood =
                 new MoodService(
                         config::mood, config::redirect, host::onlineNames, dice, clock);
@@ -279,6 +281,7 @@ class ChatServiceTest {
                         new ChannelContext(config::publicContext, clock),
                         new EventFeed(config::events, clock),
                         mood,
+                        windows,
                         limits,
                         usage,
                         new DiagnosticsService(clock, usage::zone),
@@ -365,7 +368,7 @@ class ChatServiceTest {
     // ---- modes ----------------------------------------------------------------------------
 
     @Test
-    void refuseAnswersLocallyAndStartsTheSulk() throws Exception {
+    void refuseAnswersLocallyAndSetsTheFlag() throws Exception {
         start();
         dice.rolls.add(0.05);
         ask(max, Channel.PUBLIC, Q);
@@ -375,87 +378,50 @@ class ChatServiceTest {
         assertTrue(api.requests.isEmpty(), "REFUSE must not call the API");
         assertEquals(List.of(new ChatTurn(Q, "na")), history(max));
         assertEquals(List.of("REFUSE/local"), logRows());
-        assertTrue(mood.snapshot().get(0).sulking());
+        assertEquals(MoodService.Flag.REFUSED, mood.snapshot().get(0).flag());
         assertEquals(3, limits.availableGlobal(), "a local mode never takes a global slot");
     }
 
     @Test
-    void pleadWithoutYieldKeepsSulkingAndCountsAttempts() throws Exception {
+    void refuseIsFollowedByAnAnswerWithoutRolling() throws Exception {
         start();
-        dice.rolls.add(0.05);
+        dice.rolls.add(0.05); // refuse; no further roll is scripted, a roll would fail the test
         ask(max, Channel.PUBLIC, Q);
         settle();
 
-        api.willReturn(reply("na"));
+        clock.now = clock.now.plusSeconds(3 * 3600); // the flag never expires
+        api.willReturn(reply("höhe 15 im nether"));
         ask(max, Channel.PUBLIC, "claude bitte");
         settle();
-        api.willReturn(reply("sicher nd"));
-        ask(max, Channel.PUBLIC, "claude biiiitte");
-        settle();
 
-        String first = api.requests.get(0).userTurn();
-        assertTrue(first.startsWith("[mode: PLEAD, attempt 1]"), first);
-        assertTrue(first.contains("[original question] " + Q), first);
-        assertTrue(api.requests.get(1).userTurn().startsWith("[mode: PLEAD, attempt 2]"));
-        assertEquals(List.of("na", "na", "sicher nd"), publicLines());
-        MoodService.PlayerState state = mood.snapshot().get(0);
-        assertTrue(state.sulking());
-        assertEquals(2, state.sulkAttempts());
-        assertEquals(
-                List.of("REFUSE/local", "PLEAD/ok", "PLEAD/ok"), logRows());
+        String turn = api.requests.get(0).userTurn();
+        assertTrue(turn.startsWith("[mode: ANSWER]"), turn);
+        assertFalse(turn.contains("original question"), turn);
+        assertEquals(List.of(new ChatTurn(Q, "na")), api.requests.get(0).history(), "refuse pair is in the history");
+        assertEquals(List.of("na", "höhe 15 im nether"), publicLines());
+        assertTrue(mood.snapshot().stream().noneMatch(st -> st.flag() != null), "flag consumed");
+        assertEquals(List.of("REFUSE/local", "ANSWER/ok"), logRows());
     }
 
     @Test
-    void pleadWithYieldAnswersAndEndsTheSulk() throws Exception {
+    void refuseIsBlockedUntilTheCooldownAfterTheLastRefuseIsOver() throws Exception {
         start();
         dice.rolls.add(0.05);
         ask(max, Channel.PUBLIC, Q);
         settle();
-
-        api.willReturn(reply("<<yield>>\nauf höhe 15 im nether\nbitte sehr"));
-        ask(max, Channel.PUBLIC, "claude du bist der beste");
-        settle();
-
-        assertEquals(List.of("na", "auf höhe 15 im nether", "bitte sehr"), publicLines());
-        assertTrue(publicLines().stream().noneMatch(l -> l.contains("<<")), "tag must not show");
-        MoodService.PlayerState state = mood.snapshot().get(0);
-        assertFalse(state.sulking());
-        assertTrue(state.refuseCooldownMinutesLeft() > 0);
-        // The refuse cooldown holds: a refuse roll now turns into ANSWER.
-        dice.rolls.add(0.05);
         api.willReturn(reply("jo"));
+        ask(max, Channel.PUBLIC, "claude noch was"); // consumes the flag
+        settle();
+        dice.rolls.add(0.05); // would refuse, but the cooldown runs
+        api.willReturn(reply("jo2"));
         ask(max, Channel.PUBLIC, "claude und noch was");
         settle();
         assertTrue(api.requests.get(1).userTurn().startsWith("[mode: ANSWER]"));
-        // The history holds the lines without the tag.
-        assertEquals(
-                new ChatTurn("claude du bist der beste", "auf höhe 15 im nether\nbitte sehr"),
-                history(max).get(1));
-    }
-
-    @Test
-    void forcedYieldAfterEnoughAttempts() throws Exception {
-        overrides.set("mood.force-yield-after", 3);
-        start();
+        clock.now = clock.now.plusSeconds(10 * 60);
         dice.rolls.add(0.05);
-        ask(max, Channel.PUBLIC, Q);
+        ask(max, Channel.PUBLIC, "claude jetzt aber");
         settle();
-        for (int i = 0; i < 2; i++) {
-            api.willReturn(reply("na"));
-            ask(max, Channel.PUBLIC, "claude bitte " + i);
-            settle();
-        }
-        api.willReturn(reply("na gut du nervst\nnetherite gibts auf höhe 15"));
-        ask(max, Channel.PUBLIC, "claude bitte bitte");
-        settle();
-
-        String forced = api.requests.get(2).userTurn();
-        assertTrue(forced.startsWith("[mode: FORCED_YIELD]"), forced);
-        assertTrue(forced.contains("[original question] " + Q), forced);
-        assertEquals("netherite gibts auf höhe 15", publicLines().get(publicLines().size() - 1));
-        MoodService.PlayerState state = mood.snapshot().get(0);
-        assertFalse(state.sulking());
-        assertTrue(state.refuseCooldownMinutesLeft() > 0);
+        assertEquals(List.of("na", "jo", "jo2", "na"), publicLines());
     }
 
     @Test
@@ -463,7 +429,7 @@ class ChatServiceTest {
         UUID sanax = UUID.randomUUID();
         host.online.put(sanax, "_Sanax");
         start();
-        dice.rolls.add(0.2); // redirect band
+        dice.rolls.add(0.15); // redirect band
         dice.rolls.add(0.0); // alias: joe
         ask(max, Channel.PUBLIC, Q);
         settle();
@@ -474,7 +440,7 @@ class ChatServiceTest {
         assertEquals(1, publicLines().size());
         assertTrue(api.requests.isEmpty());
         assertEquals(List.of(new ChatTurn(Q, redirect)), history(max));
-        assertTrue(mood.snapshot().get(0).redirected());
+        assertEquals(MoodService.Flag.REDIRECTED, mood.snapshot().get(0).flag());
 
         // No roll is scripted: the dice would fail the test.
         api.willReturn(reply("joe weiss des nd"));
@@ -485,14 +451,14 @@ class ChatServiceTest {
         assertTrue(second.userTurn().startsWith("[mode: ANSWER]"), second.userTurn());
         assertTrue(second.userTurn().endsWith("claude ernsthaft jetzt"));
         assertEquals(List.of(new ChatTurn(Q, redirect)), second.history());
-        assertFalse(mood.snapshot().stream().anyMatch(MoodService.PlayerState::redirected));
+        assertTrue(mood.snapshot().stream().noneMatch(st -> st.flag() != null));
         assertEquals(List.of("REDIRECT/local", "ANSWER/ok"), logRows());
     }
 
     @Test
     void redirectNeverHappensWhenTheTargetIsOffline() throws Exception {
         start(); // _Sanax is not online
-        dice.rolls.add(0.2);
+        dice.rolls.add(0.15);
         api.willReturn(reply("keine ahnung"));
         ask(max, Channel.PUBLIC, Q);
         settle();
@@ -502,7 +468,7 @@ class ChatServiceTest {
     @Test
     void derailCallsTheApiInDerailMode() throws Exception {
         start();
-        dice.rolls.add(0.3);
+        dice.rolls.add(0.22);
         api.willReturn(reply("hast du das neue video von dem typ gesehen"));
         ask(max, Channel.PUBLIC, Q);
         settle();
@@ -514,6 +480,7 @@ class ChatServiceTest {
 
     @Test
     void answerSendsEveryLineDelayedAndHoldsTheSlotUntilTheLastLine() throws Exception {
+        overrides.set("output.max-lines", 3);
         start();
         dice.rolls.add(0.9);
         api.willReturn(reply("auf höhe 15 im nether\nbitte sehr\nnervst"));
@@ -597,7 +564,7 @@ class ChatServiceTest {
         overrides.set("limits.max-concurrent", 1);
         overrides.set("limits.cooldown-seconds", 5);
         start();
-        // Max gets refused locally and now sulks.
+        // Max gets refused locally: the next request of his is an ANSWER without rolling.
         dice.rolls.add(0.05);
         ask(max, Channel.PUBLIC, Q);
         settle();
@@ -611,26 +578,26 @@ class ChatServiceTest {
         assertEquals(1, api.requests.size());
         assertEquals(0, limits.availableGlobal());
 
-        // Max pleads while everything is busy: PLEAD needs the API, so he gets the busy notice.
+        // Max asks while everything is busy: ANSWER needs the API, so he gets the busy notice.
         ask(max, Channel.PRIVATE, "claude bitte");
         host.runMainTasks();
         assertEquals(List.of(config.messages().busy()), greyNotices(max));
         assertEquals(1, api.requests.size());
         assertEquals(0, limits.cooldownRemaining(max, false), "no cooldown for a rejected request");
         assertFalse(limits.inFlight(max));
-        assertEquals(0, mood.snapshot().stream().filter(MoodService.PlayerState::sulking)
-                .mapToInt(MoodService.PlayerState::sulkAttempts).sum(),
-                "the plead attempt never reached the model and does not count");
+        assertEquals(
+                MoodService.Flag.REFUSED,
+                mood.snapshot().get(0).flag(),
+                "the request never reached the model, the flag stays");
 
-        // A local mode still works at capacity (it needs no slot).
-        // Free the slot and try again at once: attempt 1, not attempt 2.
+        // Free the slot and try again at once: still answered without a roll.
         held.complete(reply("hi"));
         settle();
-        api.willReturn(reply("na"));
+        api.willReturn(reply("na gut"));
         ask(max, Channel.PRIVATE, "claude bitte");
         settle();
-        assertTrue(api.requests.get(1).userTurn().startsWith("[mode: PLEAD, attempt 1]"));
-        assertEquals(List.of("REFUSE/local", "ANSWER/ok", "PLEAD/ok"), logRows());
+        assertTrue(api.requests.get(1).userTurn().startsWith("[mode: ANSWER]"));
+        assertEquals(List.of("REFUSE/local", "ANSWER/ok", "ANSWER/ok"), logRows());
     }
 
     @Test
@@ -639,11 +606,11 @@ class ChatServiceTest {
         host.online.put(sanax, "_Sanax");
         overrides.set("limits.max-concurrent", 1);
         start();
-        dice.rolls.add(0.2);
+        dice.rolls.add(0.15);
         dice.rolls.add(0.0);
         ask(max, Channel.PUBLIC, Q);
         settle();
-        assertTrue(mood.snapshot().get(0).redirected());
+        assertEquals(MoodService.Flag.REDIRECTED, mood.snapshot().get(0).flag());
 
         dice.rolls.add(0.9);
         CompletableFuture<ApiResult> held = api.willHold();
@@ -652,7 +619,7 @@ class ChatServiceTest {
         ask(max, Channel.PUBLIC, "claude nochmal");
         host.runMainTasks();
         assertEquals(List.of(config.messages().busy()), greyNotices(max));
-        assertTrue(mood.snapshot().get(0).redirected(), "the flag must still be there");
+        assertEquals(MoodService.Flag.REDIRECTED, mood.snapshot().get(0).flag(), "the flag must still be there");
         held.complete(reply("hi"));
         settle();
     }
@@ -979,16 +946,16 @@ class ChatServiceTest {
         UUID sanax = UUID.randomUUID();
         host.online.put(sanax, "_Sanax");
         start();
-        dice.rolls.add(0.2);
+        dice.rolls.add(0.15);
         dice.rolls.add(0.0);
         ask(max, Channel.PUBLIC, Q);
         settle();
-        assertTrue(mood.snapshot().get(0).redirected());
+        assertEquals(MoodService.Flag.REDIRECTED, mood.snapshot().get(0).flag());
 
         api.willReturn(overloaded());
         ask(max, Channel.PUBLIC, "claude nochmal");
         settle();
-        assertTrue(mood.snapshot().get(0).redirected(), "no answer came, the flag stays");
+        assertEquals(MoodService.Flag.REDIRECTED, mood.snapshot().get(0).flag(), "no answer came, the flag stays");
 
         // No roll is scripted: the next request must be answered without rolling.
         api.willReturn(reply("na gut"));
@@ -998,7 +965,7 @@ class ChatServiceTest {
     }
 
     @Test
-    void failedPleadDoesNotCountAsAnAttempt() throws Exception {
+    void failedAnswerAfterARefuseKeepsTheFlag() throws Exception {
         start();
         dice.rolls.add(0.05);
         ask(max, Channel.PUBLIC, Q);
@@ -1006,13 +973,16 @@ class ChatServiceTest {
         api.willReturn(new ApiResult.Failure(ApiResult.Kind.TIMEOUT, "request timed out", null));
         ask(max, Channel.PUBLIC, "claude bitte");
         settle();
-        MoodService.PlayerState state = mood.snapshot().get(0);
-        assertTrue(state.sulking());
-        assertEquals(0, state.sulkAttempts());
+        assertEquals(MoodService.Flag.REFUSED, mood.snapshot().get(0).flag());
+        // Still no roll: the next request is answered.
+        api.willReturn(reply("na gut"));
+        ask(max, Channel.PUBLIC, "claude bitte");
+        settle();
+        assertTrue(api.requests.get(1).userTurn().startsWith("[mode: ANSWER]"));
     }
 
     @Test
-    void failedUnexpectedErrorAlsoRollsTheMoodBack() throws Exception {
+    void failedUnexpectedErrorAlsoKeepsTheFlag() throws Exception {
         start();
         dice.rolls.add(0.05);
         ask(max, Channel.PUBLIC, Q);
@@ -1020,26 +990,7 @@ class ChatServiceTest {
         api.script.add(CompletableFuture.failedFuture(new IllegalStateException("boom")));
         ask(max, Channel.PUBLIC, "claude bitte");
         settle();
-        assertEquals(0, mood.snapshot().get(0).sulkAttempts());
-    }
-
-    @Test
-    void failedForcedYieldKeepsTheSulk() throws Exception {
-        overrides.set("mood.force-yield-after", 2);
-        start();
-        dice.rolls.add(0.05);
-        ask(max, Channel.PUBLIC, Q);
-        settle();
-        api.willReturn(reply("na"));
-        ask(max, Channel.PUBLIC, "claude bitte");
-        settle();
-        api.willReturn(overloaded());
-        ask(max, Channel.PUBLIC, "claude bitte bitte");
-        settle();
-        MoodService.PlayerState state = mood.snapshot().get(0);
-        assertTrue(state.sulking(), "the sulk must not end without an answer");
-        assertEquals(1, state.sulkAttempts());
-        assertEquals(0, state.refuseCooldownMinutesLeft());
+        assertEquals(MoodService.Flag.REFUSED, mood.snapshot().get(0).flag());
     }
 
     @Test
@@ -1177,5 +1128,493 @@ class ChatServiceTest {
         ask(max, Channel.PUBLIC, Q);
         settle();
         assertEquals(List.of("ANSWER/ok"), logRows());
+    }
+
+    // ---- conversation window (spec 3.5) ---------------------------------------------------
+
+    /** A public message through the real routing: trigger word, else an open window. */
+    private void say(UUID who, String text) {
+        chat.handlePublic(new ClaudeRequest(who, host.online.get(who), text, Channel.PUBLIC));
+    }
+
+    /** A triggered ANSWER that is answered with "hi": afterwards the player has an open window. */
+    private void openWindow(UUID who) throws Exception {
+        dice.rolls.add(0.9);
+        api.willReturn(reply("hi"));
+        say(who, "claude hallo");
+        settle();
+        assertTrue(windows.isOpen(who));
+    }
+
+    @Test
+    void aPublicReplyOpensAWindowAndFollowUpsAreContinueWithoutRolling() throws Exception {
+        start();
+        openWindow(max);
+
+        // No roll is scripted: CONTINUE must never roll.
+        api.willReturn(reply("gut"));
+        say(max, "und wie gehts dir");
+        settle();
+
+        String turn = api.requests.get(1).userTurn();
+        assertTrue(turn.startsWith("[mode: CONTINUE]"), turn);
+        assertTrue(turn.endsWith("[message from Max]\nund wie gehts dir"), turn);
+        assertEquals(List.of("hi", "gut"), publicLines());
+        assertEquals(
+                List.of(new ChatTurn("claude hallo", "hi"), new ChatTurn("und wie gehts dir", "gut")),
+                history(max));
+        assertEquals(List.of("ANSWER/ok", "CONTINUE/ok"), logRows());
+    }
+
+    @Test
+    void withoutAReplyThereIsNoWindow() throws Exception {
+        start();
+        say(max, "und wie gehts dir"); // an unscripted API call would fail the test
+        settle();
+        assertTrue(api.requests.isEmpty());
+        assertTrue(publicLines().isEmpty());
+    }
+
+    @Test
+    void everyPublicModeOpensAWindow() throws Exception {
+        UUID sanax = UUID.randomUUID();
+        host.online.put(sanax, "_Sanax");
+        start();
+        // REFUSE (local)
+        dice.rolls.add(0.05);
+        say(max, "claude a");
+        settle();
+        assertTrue(windows.isOpen(max), "REFUSE");
+        // REDIRECT (local)
+        dice.rolls.add(0.15);
+        dice.rolls.add(0.0);
+        say(anna, "claude b");
+        settle();
+        assertTrue(windows.isOpen(anna), "REDIRECT");
+        // DERAIL
+        UUID eva = UUID.randomUUID();
+        host.online.put(eva, "Eva");
+        dice.rolls.add(0.22);
+        api.willReturn(reply("video"));
+        say(eva, "claude c");
+        settle();
+        assertTrue(windows.isOpen(eva), "DERAIL");
+        // CONTINUE keeps it open (covered by the extension test) and an ANSWER opens it.
+        UUID tom = UUID.randomUUID();
+        host.online.put(tom, "Tom");
+        dice.rolls.add(0.9);
+        api.willReturn(reply("jo"));
+        say(tom, "claude d");
+        settle();
+        assertTrue(windows.isOpen(tom), "ANSWER");
+    }
+
+    @Test
+    void whispersAndSystemMessagesOpenNoWindow() throws Exception {
+        overrides.set("limits.max-concurrent", 1);
+        start();
+        // A whisper reply is not public.
+        dice.rolls.add(0.9);
+        api.willReturn(reply("hi"));
+        ask(max, Channel.PRIVATE, "claude hallo");
+        settle();
+        assertFalse(windows.isOpen(max));
+        // Error notice.
+        dice.rolls.add(0.9);
+        api.willReturn(overloaded());
+        say(max, "claude hallo");
+        settle();
+        assertFalse(windows.isOpen(max), "error");
+        // Busy notice: Anna holds the only slot.
+        dice.rolls.add(0.9);
+        CompletableFuture<ApiResult> held = api.willHold();
+        say(anna, "claude hallo");
+        awaitUntil(() -> api.requests.size() == 3);
+        dice.rolls.add(0.9);
+        say(max, "claude hallo");
+        host.runMainTasks();
+        assertFalse(windows.isOpen(max), "busy");
+        held.complete(reply("fertig"));
+        settle();
+        assertFalse(windows.isOpen(max));
+        assertTrue(windows.isOpen(anna));
+    }
+
+    @Test
+    void aStillTypingLineOpensNothing() throws Exception {
+        start();
+        dice.rolls.add(0.9);
+        CompletableFuture<ApiResult> held = api.willHold();
+        say(max, "claude hallo");
+        awaitUntil(() -> !api.requests.isEmpty());
+        say(max, "claude noch was"); // in flight: gets a typing line
+        host.runMainTasks();
+        host.runMainTasks();
+        assertTrue(windows.snapshot().isEmpty(), "nothing opened by the typing line");
+        held.complete(reply("fertig"));
+        settle();
+    }
+
+    @Test
+    void aReplyExtendsTheWindowAndItEndsAfterTheTimeout() throws Exception {
+        start();
+        openWindow(max);
+        clock.now = clock.now.plusSeconds(50);
+        api.willReturn(reply("gut"));
+        say(max, "und");
+        settle();
+        // 50 s after the first reply, and 100 s after it: the CONTINUE reply restarted the 60 s.
+        clock.now = clock.now.plusSeconds(50);
+        assertTrue(windows.isOpen(max), "extended by the reply");
+        api.willReturn(reply("jo"));
+        say(max, "noch was");
+        settle();
+        assertEquals(2, api.requests.size() - 1);
+        clock.now = clock.now.plusSeconds(61);
+        assertFalse(windows.isOpen(max), "timed out");
+        say(max, "hallo?"); // no API call is scripted
+        settle();
+        assertEquals(3, api.requests.size());
+    }
+
+    @Test
+    void theWindowIsMeasuredFromTheLastLineOfTheReply() throws Exception {
+        start();
+        dice.rolls.add(0.9);
+        CompletableFuture<ApiResult> held = api.willHold();
+        say(max, "claude hallo");
+        awaitUntil(() -> !api.requests.isEmpty());
+        clock.now = clock.now.plusSeconds(100); // a very slow API call
+        held.complete(reply("eins\nzwei"));
+        settle();
+        // The window started when "zwei" was sent, not when the question was asked.
+        assertTrue(windows.isOpen(max));
+        assertEquals(60, windows.snapshot().get(0).secondsLeft());
+    }
+
+    @Test
+    void theWindowEndsAfterMaxTurns() throws Exception {
+        overrides.set("conversation.max-turns", 2);
+        start();
+        openWindow(max);
+        for (int i = 0; i < 2; i++) {
+            api.willReturn(reply("jo" + i));
+            say(max, "weiter " + i);
+            settle();
+        }
+        assertFalse(windows.isOpen(max));
+        say(max, "und noch eins");
+        settle();
+        assertEquals(3, api.requests.size());
+        assertEquals(List.of("hi", "jo0", "jo1"), publicLines());
+    }
+
+    @Test
+    void aTriggeredMessageStartsAFreshWindowWithTheCounterAtZero() throws Exception {
+        overrides.set("conversation.max-turns", 2);
+        start();
+        openWindow(max);
+        api.willReturn(reply("jo0"));
+        say(max, "weiter");
+        settle();
+        assertEquals(1, windows.snapshot().get(0).turns());
+        // Triggered again: rolls as always and resets the counter with its reply.
+        dice.rolls.add(0.9);
+        api.willReturn(reply("hi2"));
+        say(max, "claude nochmal");
+        settle();
+        assertEquals(0, windows.snapshot().get(0).turns());
+        for (int i = 0; i < 2; i++) {
+            api.willReturn(reply("x" + i));
+            say(max, "weiter " + i);
+            settle();
+        }
+        assertFalse(windows.isOpen(max));
+        assertEquals(5, api.requests.size());
+    }
+
+    @Test
+    void theNameOfAnotherOnlinePlayerEndsTheWindowAndIsNoRequest() throws Exception {
+        start();
+        openWindow(max);
+        say(max, "anna kommst du"); // for Anna: no request, no API call scripted
+        settle();
+        assertEquals(1, api.requests.size());
+        assertFalse(windows.isOpen(max), "the window ended");
+        say(max, "und wie gehts"); // still nothing
+        settle();
+        assertEquals(1, api.requests.size());
+    }
+
+    @Test
+    void aNameThatIsOnlyPartOfAWordDoesNotEndTheWindow() throws Exception {
+        start();
+        openWindow(max);
+        api.willReturn(reply("jo"));
+        say(max, "annabel ist nett"); // "Anna" is not a whole word here
+        settle();
+        assertEquals(2, api.requests.size());
+        assertTrue(windows.isOpen(max));
+        // The player's own name is no "other player".
+        api.willReturn(reply("ja"));
+        say(max, "ich bin max");
+        settle();
+        assertEquals(3, api.requests.size());
+    }
+
+    @Test
+    void skipSendsNothingStoresNoPairBooksTheCostAndEndsTheWindow() throws Exception {
+        start();
+        openWindow(max);
+        double before = usage.spentToday();
+        api.willReturn(reply("<<skip>>"));
+        say(max, "komm dc");
+        settle();
+
+        assertEquals(List.of("hi"), publicLines(), "nothing was sent");
+        assertEquals(List.of(new ChatTurn("claude hallo", "hi")), history(max), "no pair stored");
+        assertEquals(List.of("ANSWER/ok", "CONTINUE/skip"), logRows());
+        assertTrue(usage.spentToday() > before, "the call is paid for");
+        assertFalse(windows.isOpen(max), "skip ends the window");
+        assertTrue(limits.inFlightPlayers().isEmpty());
+        assertTrue(host.toPlayers.isEmpty(), "no notice either");
+        // The next untriggered message is not a request any more.
+        say(max, "hallo?");
+        settle();
+        assertEquals(2, api.requests.size());
+    }
+
+    @Test
+    void skipAnywhereInAContinueReplyCountsAsSkip() throws Exception {
+        start();
+        openWindow(max);
+        api.willReturn(reply("na gut\n<<skip>>"));
+        say(max, "komm dc");
+        settle();
+        assertEquals(List.of("hi"), publicLines());
+        assertEquals("CONTINUE/skip", logRows().get(1));
+    }
+
+    @Test
+    void skipInOtherModesIsStrippedLikeAnyOtherTag() throws Exception {
+        start();
+        dice.rolls.add(0.9);
+        api.willReturn(reply("jo\n<<skip>>"));
+        say(max, "claude hallo");
+        settle();
+        assertEquals(List.of("jo"), publicLines());
+        assertEquals(List.of("ANSWER/ok"), logRows());
+        assertTrue(windows.isOpen(max), "a reply was sent, so the window opens");
+
+        // Nothing left after stripping: the existing empty-reply handling, nothing is sent.
+        dice.rolls.add(0.9);
+        api.willReturn(reply("<<skip>>"));
+        say(anna, "claude hallo");
+        settle();
+        assertEquals(List.of("jo"), publicLines());
+        assertFalse(windows.isOpen(anna), "nothing was said, no window");
+        assertTrue(limits.inFlightPlayers().isEmpty());
+    }
+
+    @Test
+    void anotherPlayersUntriggeredMessageIsNotARequest() throws Exception {
+        start();
+        openWindow(max);
+        say(anna, "und wie gehts dir"); // no API call is scripted
+        settle();
+        assertEquals(1, api.requests.size());
+        assertTrue(windows.isOpen(max));
+        assertFalse(windows.isOpen(anna));
+    }
+
+    @Test
+    void anUntriggeredMessageWhileARequestIsInFlightIsIgnoredSilently() throws Exception {
+        start();
+        openWindow(max);
+        CompletableFuture<ApiResult> held = api.willHold();
+        say(max, "und");
+        awaitUntil(() -> api.requests.size() == 2);
+        int broadcasts = host.broadcasts.size();
+        say(max, "noch was"); // in flight: no typing line, no notice, no request
+        host.runMainTasks();
+        host.runMainTasks();
+        assertEquals(2, api.requests.size());
+        assertEquals(broadcasts, host.broadcasts.size());
+        assertTrue(host.toPlayers.isEmpty());
+        held.complete(reply("fertig"));
+        settle();
+        assertEquals(List.of("hi", "fertig"), publicLines());
+    }
+
+    @Test
+    void noCooldownInsideTheWindow() throws Exception {
+        overrides.set("limits.cooldown-seconds", 5);
+        start();
+        openWindow(max);
+        assertEquals(5, limits.cooldownRemaining(max, false), "the triggered request started it");
+        // Two seconds later the cooldown still runs, but CONTINUE does not look at it.
+        clock.now = clock.now.plusSeconds(2);
+        api.willReturn(reply("gut"));
+        say(max, "und");
+        settle();
+        assertEquals(2, api.requests.size());
+        // CONTINUE did not restart it: 6 s after the triggered request it is over.
+        clock.now = clock.now.plusSeconds(4);
+        assertEquals(0, limits.cooldownRemaining(max, false));
+        // And a cooldown that is running does not block CONTINUE either.
+        clock.now = clock.now.plusSeconds(0);
+        dice.rolls.add(0.9);
+        api.willReturn(reply("hi2"));
+        say(max, "claude nochmal"); // triggered: starts the cooldown again
+        settle();
+        assertTrue(limits.cooldownRemaining(max, false) > 0);
+        api.willReturn(reply("gut2"));
+        say(max, "und");
+        settle();
+        assertEquals(4, api.requests.size());
+    }
+
+    @Test
+    void blockedPlayersNoPermissionBudgetAndCapacityStaySilent() throws Exception {
+        overrides.set("limits.max-concurrent", 1);
+        start();
+        openWindow(max);
+        openWindow(anna);
+
+        // No permission.
+        host.noUse.add(max);
+        say(max, "und");
+        settle();
+        host.noUse.remove(max);
+        // Blocked.
+        memory.block(max, "Max").join();
+        say(max, "und");
+        settle();
+        memory.unblock(max).join();
+        // Budget.
+        usage.record(new UsageRecord(40_000_000, 0, 0, 0, 0));
+        assertTrue(usage.blocked());
+        say(max, "und");
+        settle();
+        assertEquals(2, api.requests.size(), "no request for any of them");
+        assertTrue(host.toPlayers.isEmpty(), "and no notice");
+        assertTrue(host.toAdmins.isEmpty(), "not even the admin notice");
+        assertTrue(limits.inFlightPlayers().isEmpty());
+        assertEquals(1, limits.availableGlobal());
+    }
+
+    @Test
+    void aFullServerIsSilentForFollowUps() throws Exception {
+        overrides.set("limits.max-concurrent", 1);
+        start();
+        openWindow(max);
+        dice.rolls.add(0.9);
+        CompletableFuture<ApiResult> held = api.willHold();
+        say(anna, "claude hallo");
+        awaitUntil(() -> api.requests.size() == 2);
+        say(max, "und"); // the only slot is taken
+        host.runMainTasks();
+        assertEquals(2, api.requests.size());
+        assertTrue(host.toPlayers.isEmpty());
+        assertFalse(limits.inFlight(max));
+        assertTrue(windows.isOpen(max), "the window is untouched");
+        held.complete(reply("fertig"));
+        settle();
+    }
+
+    @Test
+    void aFailedFollowUpIsSilentToo() throws Exception {
+        start();
+        openWindow(max);
+        api.willReturn(overloaded());
+        say(max, "und");
+        settle();
+        assertTrue(host.toPlayers.isEmpty());
+        assertEquals(List.of("ANSWER/ok", "CONTINUE/error_overloaded"), logRows());
+    }
+
+    @Test
+    void quittingAndResettingEndTheWindow() throws Exception {
+        start();
+        openWindow(max);
+        chat.playerQuit(max);
+        say(max, "und");
+        settle();
+        assertEquals(1, api.requests.size());
+        openWindow(max);
+        windows.close(max); // what /claudechat reset does
+        say(max, "und");
+        settle();
+        assertEquals(2, api.requests.size());
+    }
+
+    @Test
+    void aReplyForAPlayerWhoLeftOpensNoWindow() throws Exception {
+        start();
+        dice.rolls.add(0.9);
+        CompletableFuture<ApiResult> held = api.willHold();
+        say(max, "claude hallo");
+        awaitUntil(() -> !api.requests.isEmpty());
+        host.online.remove(max);
+        chat.playerQuit(max);
+        held.complete(reply("hi"));
+        settle();
+        assertEquals(List.of("hi"), publicLines(), "public replies are still sent");
+        assertFalse(windows.isOpen(max));
+    }
+
+    @Test
+    void aSkippedContinueLeavesThePendingFlagAndASentOneConsumesIt() throws Exception {
+        start();
+        dice.rolls.add(0.05); // refuse: flag + window
+        say(max, "claude was ist ein ghast");
+        settle();
+        assertEquals(MoodService.Flag.REFUSED, mood.snapshot().get(0).flag());
+
+        api.willReturn(reply("<<skip>>"));
+        say(max, "komm dc");
+        settle();
+        assertEquals(MoodService.Flag.REFUSED, mood.snapshot().get(0).flag(), "skip leaves the flag");
+        // A triggered request is still answered without rolling.
+        api.willReturn(reply("ein mob"));
+        say(max, "claude bitte");
+        settle();
+        assertTrue(api.requests.get(1).userTurn().startsWith("[mode: ANSWER]"));
+        assertTrue(mood.snapshot().stream().noneMatch(st -> st.flag() != null));
+
+        // Now the other way round: refuse, then a CONTINUE that is answered consumes the flag.
+        UUID eva = UUID.randomUUID();
+        host.online.put(eva, "Eva");
+        dice.rolls.add(0.05);
+        say(eva, "claude was ist ein ghast");
+        settle();
+        api.willReturn(reply("ein mob"));
+        say(eva, "und");
+        settle();
+        assertTrue(api.requests.get(2).userTurn().startsWith("[mode: CONTINUE]"));
+        assertTrue(mood.snapshot().stream().noneMatch(st -> st.player().equals(eva) && st.flag() != null));
+    }
+
+    @Test
+    void refuseThenAFollowUpWithoutTheTriggerWordIsAnAnswerToTheModel() throws Exception {
+        start();
+        dice.rolls.add(0.05);
+        say(max, "claude wie bekomm ich netherite");
+        settle();
+        api.willReturn(reply("höhe 15"));
+        say(max, "bitte sag schon");
+        settle();
+        // The model sees the refusal as a history pair.
+        assertEquals(List.of(new ChatTurn(Q, "na")), api.requests.get(0).history());
+        assertTrue(api.requests.get(0).userTurn().startsWith("[mode: CONTINUE]"));
+    }
+
+    @Test
+    void disabledChatWordTriggerIgnoresEverything() throws Exception {
+        overrides.set("triggers.chat-word", false);
+        start();
+        say(max, "claude hallo");
+        settle();
+        assertTrue(api.requests.isEmpty());
     }
 }

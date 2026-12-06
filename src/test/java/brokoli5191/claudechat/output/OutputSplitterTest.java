@@ -55,6 +55,74 @@ class OutputSplitterTest {
         for (String l : splitter.split(line)) assertTrue(l.length() <= 100);
     }
 
+    private static String strip(String line) {
+        return OutputSplitter.stripPrefixes(line);
+    }
+
+    @Test
+    void speakerPrefixesAreStripped() {
+        assertEquals(List.of("hi"), splitter.split("claude: hi"));
+        assertEquals(List.of("hi"), splitter.split("Claude: hi"));
+        assertEquals(List.of("hi"), splitter.split("CLAUDE:hi"));
+        assertEquals(List.of("hi"), splitter.split("[AI] Claude: claude: hi"));
+        assertEquals(List.of("hi"), splitter.split("<claude> hi"));
+        assertEquals(List.of("hi"), splitter.split("du: hi"));
+        assertEquals(List.of("hi"), splitter.split("Antwort: hi"));
+        assertEquals(List.of("hi"), splitter.split("→ hi"));
+        assertEquals(List.of("hi"), splitter.split("- hi"));
+        assertEquals(List.of("hi"), splitter.split("→ \"hi\""));
+    }
+
+    @Test
+    void prefixesAreStrippedAtTheStartOfEveryLineAndRepeatedly() {
+        assertEquals(List.of("a", "b"), splitter.split("claude: a\n- → \"b\""));
+        assertEquals("hi", strip("  claude:  [ai] claude: du: antwort: → - \"hi\"  "));
+    }
+
+    @Test
+    void linesThatAreEmptyAfterStrippingAreDropped() {
+        assertEquals(List.of("b"), splitter.split("claude:\n→\n\"\"\nb"));
+        assertTrue(splitter.split("claude: ").isEmpty());
+    }
+
+    @Test
+    void dashIsOnlyAListMarkerBeforeWhitespace() {
+        assertEquals("-200 64 -300", strip("-200 64 -300"));
+        assertEquals(List.of("-200 64 -300"), splitter.split("-200 64 -300"));
+        assertEquals("-x", strip("-x"));
+        assertEquals("200 64", strip("- 200 64"));
+    }
+
+    @Test
+    void enclosingQuotesInAllPairsAreStrippedOnlyAroundTheWholeLine() {
+        assertEquals("hi", strip("\"hi\""));
+        assertEquals("hi", strip("\u201Ehi\u201C"));
+        assertEquals("hi", strip("\u201Chi\u201D"));
+        assertEquals("hi", strip("\u00BBhi\u00AB"));
+        assertEquals("hi", strip("'hi'"));
+        assertEquals("'hi' und 'du'", strip("'hi' und 'du'"));
+        assertEquals("sie sagt \"hi\"", strip("sie sagt \"hi\""));
+        assertEquals("\"hi", strip("\"hi"));
+    }
+
+    @Test
+    void prefixesInTheMiddleOfALineStay() {
+        assertEquals("ich bin claude: ja", strip("ich bin claude: ja"));
+        assertEquals("duzen: ok", strip("duzen: ok"));
+    }
+
+    @Test
+    void poolLinesKeepAllPartsAndAreNotStripped() {
+        OutputSplitter two = new OutputSplitter(2, 100);
+        assertEquals(
+                List.of("bin afk", "eig nd", "aber für dich schon"),
+                two.splitPool("bin afk\neig nd\naber für dich schon"));
+        assertEquals(List.of("claude: kp"), two.splitPool("claude: kp"));
+        // The same text as model output is cut to two lines.
+        assertEquals(List.of("bin afk", "eig nd"), two.split("bin afk\neig nd\naber für dich schon"));
+        assertTrue(two.splitPool(null).isEmpty());
+    }
+
     @Test
     void nullAndBlankGiveNothing() {
         assertTrue(splitter.split(null).isEmpty());

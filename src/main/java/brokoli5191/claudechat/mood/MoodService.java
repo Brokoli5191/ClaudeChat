@@ -16,17 +16,18 @@ import java.util.random.RandomGenerator;
  */
 public final class MoodService {
 
-    /**
-     * The outcome of one decision. {@code attempt} and {@code originalQuestion} are set for PLEAD
-     * and FORCED_YIELD, {@code alias} for REDIRECT.
-     */
-    public record Decision(Mode mode, int attempt, String originalQuestion, String alias) {
+    /** The outcome of one decision. {@code alias} is set for REDIRECT. */
+    public record Decision(Mode mode, String alias) {
         static Decision of(Mode mode) {
-            return new Decision(mode, 0, null, null);
+            return new Decision(mode, null);
         }
     }
 
-    private record Sulk(String originalQuestion, long since, int attempts) {}
+    /** What the next request of a player is guaranteed to be: answered, without rolling. */
+    public enum Flag {
+        REFUSED,
+        REDIRECTED
+    }
 
     private final Supplier<PluginConfig.Mood> mood;
     private final Supplier<PluginConfig.Redirect> redirect;
@@ -34,10 +35,10 @@ public final class MoodService {
     private final RandomGenerator random;
     private final Clock clock;
 
-    private final Map<UUID, Sulk> sulking = new ConcurrentHashMap<>();
-    private final Map<UUID, Boolean> redirected = new ConcurrentHashMap<>();
-    /** Millis at which the last sulk ended, per player. */
-    private final Map<UUID, Long> sulkEnded = new ConcurrentHashMap<>();
+    /** Set after REFUSE or REDIRECT. Never expires, cleared by the next model reply or a reset. */
+    private final Map<UUID, Flag> flags = new ConcurrentHashMap<>();
+    /** Millis of the last REFUSE per player. */
+    private final Map<UUID, Long> lastRefuse = new ConcurrentHashMap<>();
 
     public MoodService(
             Supplier<PluginConfig.Mood> mood,
@@ -52,84 +53,69 @@ public final class MoodService {
         this.clock = clock;
     }
 
-    /** Picks the mode for one request and updates the state. */
+    /** Picks the mode for one triggered or private request and updates the state. */
     public synchronized Decision decide(UUID player, String playerName, String text) {
         PluginConfig.Mood cfg = mood.get();
         if (!cfg.enabled()) return Decision.of(Mode.ANSWER);
         long now = clock.millis();
 
-        // 1. A sulking player pleads.
-        Sulk sulk = sulking.get(player);
-        if (sulk != null && now - sulk.since() >= cfg.sulkTimeoutMinutes() * 60_000L) {
-            // Expired: silent end, the cooldown counts from the moment the timeout was reached.
-            sulking.remove(player);
-            sulkEnded.put(player, sulk.since() + cfg.sulkTimeoutMinutes() * 60_000L);
-            sulk = null;
-        }
-        if (sulk != null) {
-            int attempts = sulk.attempts() + 1;
-            if (attempts >= cfg.forceYieldAfter()) {
-                endSulk(player, now);
-                return new Decision(Mode.FORCED_YIELD, attempts, sulk.originalQuestion(), null);
-            }
-            sulking.put(player, new Sulk(sulk.originalQuestion(), sulk.since(), attempts));
-            return new Decision(Mode.PLEAD, attempts, sulk.originalQuestion(), null);
-        }
+        // 1. Refused or redirected earlier: the next request is always answered, without rolling.
+        if (flags.remove(player) != null) return Decision.of(Mode.ANSWER);
 
-        // 2. Redirected earlier: the next request is always answered.
-        if (redirected.remove(player) != null) return Decision.of(Mode.ANSWER);
-
-        // 3. Roll. The bands are cumulative; a band that is not possible turns into ANSWER.
+        // 2. Roll. The bands are cumulative; a band that is not possible turns into ANSWER.
         double refuseEnd = cfg.refuseChance();
         PluginConfig.Redirect rd = redirect.get();
         double redirectEnd = refuseEnd + rd.chance();
         double derailEnd = redirectEnd + cfg.derailChance();
         double r = random.nextDouble();
         if (r < refuseEnd) {
-            if (!refuseBlocked(player, now, cfg)) {
-                sulking.put(player, new Sulk(text, now, 0));
-                return Decision.of(Mode.REFUSE);
-            }
-            return Decision.of(Mode.ANSWER);
+            if (refuseBlocked(player, now, cfg)) return Decision.of(Mode.ANSWER);
+            flags.put(player, Flag.REFUSED);
+            lastRefuse.put(player, now);
+            return Decision.of(Mode.REFUSE);
         }
         if (r < redirectEnd) {
             PluginConfig.RedirectTarget target = pickTarget(rd, playerName);
             if (target == null) return Decision.of(Mode.ANSWER);
-            redirected.put(player, Boolean.TRUE);
-            return new Decision(Mode.REDIRECT, 0, null, pickAlias(target));
+            flags.put(player, Flag.REDIRECTED);
+            return new Decision(Mode.REDIRECT, pickAlias(target));
         }
         if (r < derailEnd) return Decision.of(Mode.DERAIL);
         return Decision.of(Mode.ANSWER);
     }
 
+    /**
+     * A model reply was sent to a CONTINUE message: the pending flag, if any, is used up. A skipped
+     * CONTINUE does not call this.
+     */
+    public synchronized void consumeFlag(UUID player) {
+        flags.remove(player);
+    }
+
     /** Opaque copy of one player's mood state, see {@link #checkpoint}. */
     public static final class Checkpoint {
-        private final Sulk sulk;
-        private final Boolean redirected;
-        private final Long sulkEnded;
+        private final Flag flag;
+        private final Long lastRefuse;
 
-        private Checkpoint(Sulk sulk, Boolean redirected, Long sulkEnded) {
-            this.sulk = sulk;
-            this.redirected = redirected;
-            this.sulkEnded = sulkEnded;
+        private Checkpoint(Flag flag, Long lastRefuse) {
+            this.flag = flag;
+            this.lastRefuse = lastRefuse;
         }
     }
 
     /**
      * Copies the state of one player. Take it before {@link #decide} so that a request that is then
      * turned away (for example because the server is at capacity) can be undone with
-     * {@link #restore}: a plead attempt that never reached the model must not count.
+     * {@link #restore}: the "answered after redirect" flag must not be used up by it.
      */
     public synchronized Checkpoint checkpoint(UUID player) {
-        return new Checkpoint(
-                sulking.get(player), redirected.get(player), sulkEnded.get(player));
+        return new Checkpoint(flags.get(player), lastRefuse.get(player));
     }
 
     /** Puts the state of the player back to what {@link #checkpoint} copied. */
     public synchronized void restore(UUID player, Checkpoint saved) {
-        put(sulking, player, saved.sulk);
-        put(redirected, player, saved.redirected);
-        put(sulkEnded, player, saved.sulkEnded);
+        put(flags, player, saved.flag);
+        put(lastRefuse, player, saved.lastRefuse);
     }
 
     private static <T> void put(Map<UUID, T> map, UUID key, T value) {
@@ -137,72 +123,46 @@ public final class MoodService {
         else map.put(key, value);
     }
 
-    /** The model gave in during PLEAD (reply began with {@code <<yield>>}). */
-    public synchronized void yielded(UUID player) {
-        if (sulking.remove(player) != null) sulkEnded.put(player, clock.millis());
-    }
-
-    /** {@code /claudechat reset <player>}: forgets all mood state of a player. */
+    /** {@code /claudechat reset}: forgets all mood state of a player. */
     public synchronized void reset(UUID player) {
-        sulking.remove(player);
-        redirected.remove(player);
-        sulkEnded.remove(player);
+        flags.remove(player);
+        lastRefuse.remove(player);
     }
 
     /** Forgets all mood state. */
     public synchronized void resetAll() {
-        sulking.clear();
-        redirected.clear();
-        sulkEnded.clear();
+        flags.clear();
+        lastRefuse.clear();
     }
 
-    /** One player's mood state for {@code /claudechat mood}. */
-    public record PlayerState(
-            UUID player,
-            boolean sulking,
-            int sulkAttempts,
-            long sulkMinutes,
-            boolean redirected,
-            long refuseCooldownMinutesLeft) {}
+    /** One player's mood state for {@code /claudechat mood}. {@code flag} may be null. */
+    public record PlayerState(UUID player, Flag flag, long refuseCooldownMinutesLeft) {}
 
-    /** Snapshot of everyone with a sulk, a pending redirect or a running refuse cooldown. */
+    /** Snapshot of everyone with a pending flag or a running refuse cooldown. */
     public synchronized List<PlayerState> snapshot() {
         PluginConfig.Mood cfg = mood.get();
         long now = clock.millis();
         java.util.Set<UUID> ids = new java.util.LinkedHashSet<>();
-        ids.addAll(sulking.keySet());
-        ids.addAll(redirected.keySet());
-        ids.addAll(sulkEnded.keySet());
+        ids.addAll(flags.keySet());
+        ids.addAll(lastRefuse.keySet());
         List<PlayerState> out = new ArrayList<>();
         for (UUID id : ids) {
-            Sulk s = sulking.get(id);
-            Long ended = sulkEnded.get(id);
+            Flag flag = flags.get(id);
+            Long last = lastRefuse.get(id);
             long left = 0;
-            if (ended != null) {
-                long remaining = cfg.refuseCooldownMinutes() * 60_000L - (now - ended);
+            if (last != null) {
+                long remaining = cfg.refuseCooldownMinutes() * 60_000L - (now - last);
                 if (remaining > 0) left = (remaining + 59_999) / 60_000;
             }
-            if (s == null && !redirected.containsKey(id) && left == 0) continue;
-            out.add(
-                    new PlayerState(
-                            id,
-                            s != null,
-                            s == null ? 0 : s.attempts(),
-                            s == null ? 0 : Math.max(0, (now - s.since()) / 60_000L),
-                            redirected.containsKey(id),
-                            left));
+            if (flag == null && left == 0) continue;
+            out.add(new PlayerState(id, flag, left));
         }
         return out;
     }
 
-    private void endSulk(UUID player, long now) {
-        sulking.remove(player);
-        sulkEnded.put(player, now);
-    }
-
     private boolean refuseBlocked(UUID player, long now, PluginConfig.Mood cfg) {
-        Long ended = sulkEnded.get(player);
-        return ended != null && now - ended < cfg.refuseCooldownMinutes() * 60_000L;
+        Long last = lastRefuse.get(player);
+        return last != null && now - last < cfg.refuseCooldownMinutes() * 60_000L;
     }
 
     /** A target that is online and is not the asker, or null. */

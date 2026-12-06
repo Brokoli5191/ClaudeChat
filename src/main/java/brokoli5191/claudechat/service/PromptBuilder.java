@@ -50,19 +50,15 @@ public final class PromptBuilder {
     /** What the player sent, plus the context blocks. Empty blocks are left out. */
     public record Turn(
             Mode mode,
-            int attempt,
             List<String> events,
             List<String> chat,
-            String originalQuestion,
             String playerName,
             Channel channel,
             String text) {}
 
     public static String buildUserTurn(Turn t) {
         StringBuilder sb = new StringBuilder();
-        sb.append("[mode: ").append(t.mode().name());
-        if (t.mode() == Mode.PLEAD) sb.append(", attempt ").append(t.attempt());
-        sb.append("]\n");
+        sb.append("[mode: ").append(t.mode().name()).append("]\n");
         if (t.events() != null && !t.events().isEmpty()) {
             sb.append("[recent events]\n");
             t.events().forEach(l -> sb.append(l).append('\n'));
@@ -70,10 +66,6 @@ public final class PromptBuilder {
         if (t.chat() != null && !t.chat().isEmpty() && t.channel() == Channel.PUBLIC) {
             sb.append("[recent chat]\n");
             t.chat().forEach(l -> sb.append(l).append('\n'));
-        }
-        boolean sulk = t.mode() == Mode.PLEAD || t.mode() == Mode.FORCED_YIELD;
-        if (sulk && t.originalQuestion() != null && !t.originalQuestion().isBlank()) {
-            sb.append("[original question] ").append(t.originalQuestion()).append('\n');
         }
         sb.append(t.channel() == Channel.PRIVATE ? "[private message from " : "[message from ")
                 .append(t.playerName())

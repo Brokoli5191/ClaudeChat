@@ -8,7 +8,8 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-ANSWER = "auf höhe 15 im nether\nbitte sehr\nnervst"
+# The first line carries a speaker prefix on purpose: the plugin must strip it.
+ANSWER = "claude: auf höhe 15 im nether\nnervst"
 
 
 class MockState:
@@ -68,10 +69,9 @@ def make_handler(state):
                 return
             if "BREAKROLE" in text:
                 answer = "als KI kann ich dir dabei leider nicht helfen"
-            elif "[mode: PLEAD" in text and "du bist der beste" in text:
-                answer = "<<yield>>\nna gut du nervst\nauf höhe 15 im nether"
-            elif "[mode: PLEAD" in text:
-                answer = "na"
+            elif "[mode: CONTINUE]" in text and "komm dc" in text.rsplit("[message from", 1)[-1]:
+                # A follow-up that is not meant for Claude.
+                answer = "<<skip>>"
             elif "[mode: DERAIL" in text:
                 answer = "hast du das neue video gesehen"
             else:

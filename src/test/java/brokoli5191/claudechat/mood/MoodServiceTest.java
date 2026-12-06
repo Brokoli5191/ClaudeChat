@@ -16,7 +16,7 @@ class MoodServiceTest {
 
     private static final UUID P = UUID.randomUUID();
     private static final PluginConfig.Mood MOOD =
-            new PluginConfig.Mood(true, 0.15, 0.10, 10, 5, 6);
+            new PluginConfig.Mood(true, 0.15, 0.10, 10);
     private static final PluginConfig.Redirect REDIRECT =
             new PluginConfig.Redirect(
                     0.10,
@@ -34,7 +34,7 @@ class MoodServiceTest {
     /** Random that returns the scripted doubles in order, then 0.99. */
     private static final class Scripted implements RandomGenerator {
         private final double[] values;
-        private int i;
+        int i;
 
         Scripted(double... values) {
             this.values = values;
@@ -81,6 +81,7 @@ class MoodServiceTest {
         assertEquals(0.10, counts.get(Mode.REDIRECT) / (double) n, 0.015);
         assertEquals(0.10, counts.get(Mode.DERAIL) / (double) n, 0.015);
         assertEquals(0.65, counts.get(Mode.ANSWER) / (double) n, 0.02);
+        assertNull(counts.get(Mode.CONTINUE), "CONTINUE is never rolled");
     }
 
     @Test
@@ -111,104 +112,85 @@ class MoodServiceTest {
         MoodService s = service(new Scripted(0.20, 0.1, 0.0), List.of("_Sanax"));
         assertEquals(Mode.REDIRECT, s.decide(P, "Max", "q1").mode());
         clock.now = clock.now.plusSeconds(3 * 3600); // never expires
-        MoodService.Decision d = s.decide(P, "Max", "q2");
-        assertEquals(Mode.ANSWER, d.mode());
+        assertEquals(Mode.ANSWER, s.decide(P, "Max", "q2").mode());
         // Flag is consumed: the next request rolls again (scripted 0.0 is a refuse).
         assertEquals(Mode.REFUSE, s.decide(P, "Max", "q3").mode());
     }
 
     @Test
-    void refuseThenPleadThenForcedYield() {
-        MoodService s = service(new Scripted(0.0), List.of());
+    void secondRequestAfterRefuseIsAlwaysAnswerWithoutRolling() {
+        // Only one roll is scripted. A second roll would give 0.99 (answer) too, so the count of
+        // consumed rolls is what proves "without rolling".
+        Scripted dice = new Scripted(0.0, 0.0);
+        MoodService s = service(dice, List.of());
         assertEquals(Mode.REFUSE, s.decide(P, "Max", "wie diamanten").mode());
-        for (int attempt = 1; attempt <= 5; attempt++) {
-            MoodService.Decision d = s.decide(P, "Max", "bitte");
-            assertEquals(Mode.PLEAD, d.mode());
-            assertEquals(attempt, d.attempt());
-            assertEquals("wie diamanten", d.originalQuestion());
-        }
-        MoodService.Decision forced = s.decide(P, "Max", "bitte bitte");
-        assertEquals(Mode.FORCED_YIELD, forced.mode());
-        assertEquals("wie diamanten", forced.originalQuestion());
-        // State is gone, next roll is a normal one.
+        assertEquals(1, dice.i);
+        clock.now = clock.now.plusSeconds(24 * 3600); // the flag never expires
+        assertEquals(Mode.ANSWER, s.decide(P, "Max", "bitte").mode());
+        assertEquals(1, dice.i, "no roll for the answer after a refuse");
+        // Flag consumed, but the refuse cooldown blocks the scripted 0.0 for 10 minutes.
+        clock.now = clock.now.minusSeconds(24 * 3600).plusSeconds(60);
         assertEquals(Mode.ANSWER, s.decide(P, "Max", "x").mode());
+        assertEquals(2, dice.i);
     }
 
     @Test
-    void sulkTimesOutSilently() {
-        MoodService s = service(new Scripted(0.0), List.of());
-        assertEquals(Mode.REFUSE, s.decide(P, "Max", "q").mode());
-        clock.now = clock.now.plusSeconds(5 * 60);
-        assertEquals(Mode.ANSWER, s.decide(P, "Max", "q").mode());
-    }
-
-    @Test
-    void sulkStillPleadsJustBeforeTheTimeout() {
-        MoodService s = service(new Scripted(0.0), List.of());
-        s.decide(P, "Max", "q");
-        clock.now = clock.now.plusSeconds(5 * 60 - 1);
-        assertEquals(Mode.PLEAD, s.decide(P, "Max", "q").mode());
-    }
-
-    @Test
-    void refuseCooldownAfterYield() {
-        MoodService s = service(new Scripted(0.0, 0.0, 0.0), List.of());
-        assertEquals(Mode.REFUSE, s.decide(P, "Max", "q").mode());
-        s.yielded(P);
-        // Roll 0.0 would refuse, but the cooldown blocks it.
-        assertEquals(Mode.ANSWER, s.decide(P, "Max", "q").mode());
-        clock.now = clock.now.plusSeconds(10 * 60);
-        assertEquals(Mode.REFUSE, s.decide(P, "Max", "q").mode());
-    }
-
-    @Test
-    void cooldownAlsoStartsAfterForcedYieldAndTimeout() {
+    void refuseCooldownCountsFromTheLastRefuse() {
         MoodService s = service(new Scripted(0.0, 0.0, 0.0, 0.0), List.of());
-        s.decide(P, "Max", "q");
-        for (int i = 0; i < 6; i++) s.decide(P, "Max", "b");
-        assertEquals(Mode.ANSWER, s.decide(P, "Max", "q").mode()); // blocked by cooldown
-
-        UUID other = UUID.randomUUID();
-        MoodService t = service(new Scripted(0.0, 0.0), List.of());
-        t.decide(other, "Max", "q");
-        clock.now = clock.now.plusSeconds(6 * 60); // timeout reached 1 min ago
-        assertEquals(Mode.ANSWER, t.decide(other, "Max", "q").mode()); // timed out, rolls 0.0, blocked
+        assertEquals(Mode.REFUSE, s.decide(P, "Max", "q").mode());
+        assertEquals(Mode.ANSWER, s.decide(P, "Max", "flag").mode());
+        clock.now = clock.now.plusSeconds(10 * 60 - 1);
+        assertEquals(Mode.ANSWER, s.decide(P, "Max", "q").mode(), "still blocked");
+        clock.now = clock.now.plusSeconds(1);
+        assertEquals(Mode.REFUSE, s.decide(P, "Max", "q").mode(), "cooldown over");
     }
 
     @Test
     void cooldownIsPerPlayer() {
-        MoodService s = service(new Scripted(0.0, 0.0, 0.0), List.of());
-        s.decide(P, "Max", "q");
-        s.yielded(P);
+        MoodService s = service(new Scripted(0.0, 0.0), List.of());
+        assertEquals(Mode.REFUSE, s.decide(P, "Max", "q").mode());
         assertEquals(Mode.REFUSE, s.decide(UUID.randomUUID(), "Eva", "q").mode());
     }
 
     @Test
-    void resetClearsState() {
-        MoodService s = service(new Scripted(0.0), List.of());
-        s.decide(P, "Max", "q");
-        s.reset(P);
-        assertEquals(Mode.ANSWER, s.decide(P, "Max", "q").mode());
+    void consumeFlagUsesUpTheFlagWithoutRolling() {
+        Scripted dice = new Scripted(0.0, 0.0);
+        MoodService s = service(dice, List.of());
+        assertEquals(Mode.REFUSE, s.decide(P, "Max", "q").mode());
+        s.consumeFlag(P);
+        clock.now = clock.now.plusSeconds(11 * 60);
+        // The flag is gone, so this request rolls (0.0 = refuse, cooldown over).
+        assertEquals(Mode.REFUSE, s.decide(P, "Max", "q").mode());
+        assertEquals(2, dice.i);
     }
 
     @Test
-    void snapshotListsSulkRedirectAndCooldown() {
-        UUID sulker = UUID.randomUUID();
+    void resetClearsFlagAndCooldown() {
+        MoodService s = service(new Scripted(0.0, 0.0), List.of());
+        s.decide(P, "Max", "q");
+        s.reset(P);
+        assertTrue(s.snapshot().isEmpty());
+        assertEquals(Mode.REFUSE, s.decide(P, "Max", "q").mode(), "no flag, no cooldown any more");
+    }
+
+    @Test
+    void snapshotListsFlagsAndCooldown() {
+        UUID refused = UUID.randomUUID();
         UUID redirected = UUID.randomUUID();
         UUID cooled = UUID.randomUUID();
         // refuse roll 0.0, redirect roll 0.20 (inside the 0.15..0.25 band), refuse roll 0.0
         MoodService s = service(new Scripted(0.0, 0.20, 0.0, 0.0), List.of("_Sanax"));
-        assertEquals(Mode.REFUSE, s.decide(sulker, "A", "q").mode());
+        assertEquals(Mode.REFUSE, s.decide(refused, "A", "q").mode());
         assertEquals(Mode.REDIRECT, s.decide(redirected, "B", "q").mode());
         assertEquals(Mode.REFUSE, s.decide(cooled, "C", "q").mode());
-        s.yielded(cooled);
+        s.consumeFlag(cooled);
         clock.now = clock.now.plusSeconds(120);
         var byId = new java.util.HashMap<UUID, MoodService.PlayerState>();
         s.snapshot().forEach(st -> byId.put(st.player(), st));
-        assertTrue(byId.get(sulker).sulking());
-        assertEquals(2, byId.get(sulker).sulkMinutes());
-        assertTrue(byId.get(redirected).redirected());
-        assertFalse(byId.get(cooled).sulking());
+        assertEquals(MoodService.Flag.REFUSED, byId.get(refused).flag());
+        assertEquals(8, byId.get(refused).refuseCooldownMinutesLeft());
+        assertEquals(MoodService.Flag.REDIRECTED, byId.get(redirected).flag());
+        assertNull(byId.get(cooled).flag());
         assertEquals(8, byId.get(cooled).refuseCooldownMinutesLeft());
         s.resetAll();
         assertTrue(s.snapshot().isEmpty());
@@ -216,31 +198,20 @@ class MoodServiceTest {
 
     @Test
     void disabledMoodAlwaysAnswers() {
-        PluginConfig.Mood off = new PluginConfig.Mood(false, 1, 0, 10, 5, 6);
+        PluginConfig.Mood off = new PluginConfig.Mood(false, 1, 0, 10);
         assertEquals(
                 Mode.ANSWER, service(new Scripted(0.0), List.of(), off).decide(P, "Max", "q").mode());
     }
 
     @Test
-    void restoreUndoesAttemptCountAndRedirectFlag() {
-        // Refuse, then a plead attempt that is rolled back.
-        MoodService s = service(new Scripted(0.05), List.of());
-        assertEquals(Mode.REFUSE, s.decide(P, "Max", "q").mode());
-        var saved = s.checkpoint(P);
-        assertEquals(Mode.PLEAD, s.decide(P, "Max", "bitte").mode());
-        assertEquals(1, s.snapshot().get(0).sulkAttempts());
-        s.restore(P, saved);
-        assertEquals(0, s.snapshot().get(0).sulkAttempts());
-        assertEquals(1, s.decide(P, "Max", "bitte").attempt());
-
-        // The redirect flag comes back too.
+    void restoreUndoesTheFlagAndTheCooldownStart() {
         MoodService r = service(new Scripted(0.20, 0.1), List.of("_Sanax"));
         assertEquals(Mode.REDIRECT, r.decide(P, "Max", "q").mode());
         var beforeAnswer = r.checkpoint(P);
         assertEquals(Mode.ANSWER, r.decide(P, "Max", "q2").mode());
-        assertFalse(r.snapshot().stream().anyMatch(MoodService.PlayerState::redirected));
+        assertTrue(r.snapshot().isEmpty());
         r.restore(P, beforeAnswer);
-        assertTrue(r.snapshot().get(0).redirected());
+        assertEquals(MoodService.Flag.REDIRECTED, r.snapshot().get(0).flag());
     }
 
     @Test

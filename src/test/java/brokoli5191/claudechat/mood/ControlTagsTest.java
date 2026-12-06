@@ -7,24 +7,31 @@ import org.junit.jupiter.api.Test;
 class ControlTagsTest {
 
     @Test
-    void yieldLineIsDetectedAndRemoved() {
-        var p = ControlTags.parse("<<yield>>\nja gut\nweil du so nett bist");
-        assertTrue(p.yield());
-        assertEquals("ja gut\nweil du so nett bist", p.text());
-    }
-
-    @Test
-    void noYieldMeansNoFlag() {
-        var p = ControlTags.parse("nein");
-        assertFalse(p.yield());
-        assertEquals("nein", p.text());
-    }
-
-    @Test
-    void yieldInTheMiddleIsStrippedButDoesNotCount() {
-        var p = ControlTags.parse("hm\n<<yield>>\nok");
-        assertFalse(p.yield());
+    void skipIsDetectedAnywhereAndRemoved() {
+        var p = ControlTags.parse("<<skip>>");
+        assertTrue(p.skip());
+        assertEquals("", p.text());
+        p = ControlTags.parse("hm\n<<SKIP>>\nok");
+        assertTrue(p.skip());
         assertEquals("hm\n\nok", p.text());
+        p = ControlTags.parse("jo <<skip>> lol");
+        assertTrue(p.skip());
+        assertEquals("jo  lol", p.text());
+    }
+
+    @Test
+    void noSkipMeansNoFlag() {
+        var p = ControlTags.parse("nein");
+        assertFalse(p.skip());
+        assertEquals("nein", p.text());
+        assertFalse(ControlTags.parse(null).skip());
+    }
+
+    @Test
+    void yieldIsJustAnotherTagNow() {
+        var p = ControlTags.parse("<<yield>>\nja gut");
+        assertFalse(p.skip());
+        assertEquals("ja gut", p.text());
     }
 
     @Test

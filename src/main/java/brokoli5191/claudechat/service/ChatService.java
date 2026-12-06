@@ -11,6 +11,7 @@ import brokoli5191.claudechat.mood.Mode;
 import brokoli5191.claudechat.mood.MoodService;
 import brokoli5191.claudechat.format.ChatTemplate;
 import brokoli5191.claudechat.format.ReplyFormatter;
+import brokoli5191.claudechat.listener.ChatTrigger;
 import brokoli5191.claudechat.model.Channel;
 import brokoli5191.claudechat.model.ClaudeRequest;
 import brokoli5191.claudechat.model.UsageRecord;
@@ -68,6 +69,7 @@ public final class ChatService {
     private final ChannelContext context;
     private final EventFeed events;
     private final MoodService mood;
+    private final ConversationWindows windows;
     private final LimitService limits;
     private final UsageService usage;
     private final DiagnosticsService diagnostics;
@@ -95,6 +97,7 @@ public final class ChatService {
             ChannelContext context,
             EventFeed events,
             MoodService mood,
+            ConversationWindows windows,
             LimitService limits,
             UsageService usage,
             DiagnosticsService diagnostics,
@@ -115,6 +118,7 @@ public final class ChatService {
         this.context = context;
         this.events = events;
         this.mood = mood;
+        this.windows = windows;
         this.dispatcher =
                 new ReplyDispatcher(
                         (task, ticks) -> {
@@ -124,6 +128,41 @@ public final class ChatService {
                         host::isOnline,
                         this::send,
                         () -> config.get().output());
+    }
+
+    /**
+     * A public chat message (also {@code /claudechat simulate ... public}): with the trigger word
+     * it is a normal request, without it it is a CONTINUE request while the player's conversation
+     * window is open, otherwise it is ignored. Safe to call from the async chat thread: the window
+     * lookup is a plain map read, everything else happens on the main thread.
+     */
+    public void handlePublic(ClaudeRequest request) {
+        if (closed || !config.get().triggers().chatWord()) return;
+        if (ChatTrigger.matches(request.text())) {
+            handle(request);
+            return;
+        }
+        if (!windows.isOpen(request.playerId())) return;
+        // Snapshot now, before later chat lines arrive.
+        List<String> chat = context.snapshot();
+        if (host.isPrimaryThread()) {
+            followUpOnMain(request, chat);
+            return;
+        }
+        try {
+            host.runMain(() -> followUpOnMain(request, chat));
+        } catch (RuntimeException e) {
+            // Plugin disabled meanwhile: drop the message.
+        }
+    }
+
+    /** The player left: the conversation window ends. Safe to call from any thread. */
+    public void playerQuit(UUID player) {
+        windows.close(player);
+    }
+
+    public ConversationWindows windows() {
+        return windows;
     }
 
     /** Safe to call from any thread, the work continues on the main thread. */
@@ -178,19 +217,12 @@ public final class ChatService {
             List<String> typing = config.get().messages().typing();
             if (!typing.isEmpty() && typingShown.add(id)) {
                 String line = typing.get(random.nextInt(typing.size()));
-                host.runMain(() -> reply(request, line, false, null, true));
+                host.runMain(() -> reply(request, line, false, null, true, false, null));
             }
             return;
         }
         typingShown.remove(id);
-        AtomicBoolean released = new AtomicBoolean();
-        Runnable release =
-                () -> {
-                    if (released.compareAndSet(false, true)) {
-                        typingShown.remove(id);
-                        limits.endRequest(id);
-                    }
-                };
+        Runnable release = releaseOnce(id);
         try {
             if (usage.blocked()) {
                 systemMessage(request, config.get().messages().budget());
@@ -203,6 +235,73 @@ public final class ChatService {
             release.run();
             log.warning("Could not handle request: " + e);
             systemMessage(request, config.get().messages().error());
+        }
+    }
+
+    /** Frees the player's in-flight slot, once, however often it is called. */
+    private Runnable releaseOnce(UUID id) {
+        AtomicBoolean released = new AtomicBoolean();
+        return () -> {
+            if (released.compareAndSet(false, true)) {
+                typingShown.remove(id);
+                limits.endRequest(id);
+            }
+        };
+    }
+
+    /**
+     * Main thread only. An untriggered message inside the player's conversation window (mode
+     * CONTINUE, spec 3.5). There is no cooldown, no mood roll and no player-visible notice of any
+     * kind: whatever turns the message away (name of another player, request in flight, blocked,
+     * no permission, budget, no key, no free slot) leaves it silently ignored.
+     */
+    private void followUpOnMain(ClaudeRequest request, List<String> chat) {
+        if (closed) return;
+        UUID id = request.playerId();
+        if (!windows.isOpen(id)) return;
+        if (NameMention.mentionsOther(request.text(), request.playerName(), host.onlineNames())) {
+            // Said to somebody else: the conversation with Claude is over, the message is no request.
+            windows.close(id);
+            return;
+        }
+        if (!limits.beginRequest(id)) return;
+        Runnable release = releaseOnce(id);
+        try {
+            if (memory.isBlocked(id)
+                    || !host.hasPermission(id, USE_PERMISSION)
+                    || usage.blocked()
+                    || !client.hasKey()
+                    || !limits.tryAcquireGlobal()) {
+                release.run();
+                return;
+            }
+            AtomicBoolean permitHeld = new AtomicBoolean(true);
+            Runnable releasePermit =
+                    () -> {
+                        if (permitHeld.compareAndSet(true, false)) limits.releaseGlobal();
+                    };
+            if (!windows.beginContinue(id)) {
+                releasePermit.run();
+                release.run();
+                return;
+            }
+            diagnostics.mode(Mode.CONTINUE);
+            MoodService.Checkpoint saved = mood.checkpoint(id);
+            try {
+                callApi(
+                        request,
+                        chat,
+                        new MoodService.Decision(Mode.CONTINUE, null),
+                        saved,
+                        release,
+                        releasePermit);
+            } catch (RuntimeException e) {
+                releasePermit.run();
+                throw e;
+            }
+        } catch (RuntimeException e) {
+            release.run();
+            log.warning("Could not handle follow-up message: " + e);
         }
     }
 
@@ -243,7 +342,16 @@ public final class ChatService {
                                     .replace("{alias}", decision.alias());
             logRequest(request, decision.mode(), "local", UsageRecord.EMPTY, 0.0);
             // Local outcome, no API call. The pair goes into the history (spec 6.1).
-            host.runMain(() -> reply(request, line, true, release));
+            host.runMain(
+                    () ->
+                            reply(
+                                    request,
+                                    line,
+                                    true,
+                                    release,
+                                    false,
+                                    false,
+                                    windowAction(request, false)));
             return;
         }
         Runnable releasePermit =
@@ -270,10 +378,8 @@ public final class ChatService {
                 PromptBuilder.buildUserTurn(
                         new PromptBuilder.Turn(
                                 decision.mode(),
-                                decision.attempt(),
                                 events.snapshot(),
                                 chat,
-                                decision.originalQuestion(),
                                 request.playerName(),
                                 request.channel(),
                                 request.text()));
@@ -450,7 +556,9 @@ public final class ChatService {
             // No answer from the model: the mood state goes back to before the roll.
             mood.restore(request.playerId(), saved);
             logRequest(request, decision.mode(), "error_unexpected", UsageRecord.EMPTY, 0.0);
-            systemMessage(request, config.get().messages().error());
+            if (decision.mode() != Mode.CONTINUE) {
+                systemMessage(request, config.get().messages().error());
+            }
             release.run();
             return;
         }
@@ -459,6 +567,15 @@ public final class ChatService {
                 // Control tags go first, before anything else looks at the text (spec 3.2).
                 ControlTags.Parsed parsed = ControlTags.parse(ok.text());
                 String text = parsed.text();
+                boolean cont = decision.mode() == Mode.CONTINUE;
+                if (cont && parsed.skip() && !ok.localRefusal()) {
+                    // Nothing is sent and no pair is stored, but the call was paid for (spec 3.5).
+                    logRequest(request, Mode.CONTINUE, "skip", ok.usage(), cost);
+                    diagnostics.skip();
+                    windows.close(request.playerId());
+                    release.run();
+                    return;
+                }
                 boolean refuse = ok.localRefusal();
                 String outcome = refuse ? "api_refusal" : "ok";
                 if (!refuse && output().roleBreak().matches(text)) {
@@ -468,15 +585,17 @@ public final class ChatService {
                     outcome = "role_break";
                 }
                 logRequest(request, decision.mode(), outcome, ok.usage(), cost);
-                if (!refuse && parsed.yield() && decision.mode() == Mode.PLEAD) {
-                    mood.yielded(request.playerId());
-                }
+                // A reply to a CONTINUE message uses up the pending refuse/redirect flag (spec 3.2).
+                if (cont) mood.consumeFlag(request.playerId());
                 // Spec 2.5: an API refusal leaves no pair in the history, a role break does.
                 reply(
                         request,
                         refuse ? refusals.get().next(FALLBACK_REFUSAL) : text,
                         !ok.localRefusal(),
-                        release);
+                        release,
+                        false,
+                        !refuse,
+                        windowAction(request, cont));
             }
             case ApiResult.Failure f -> {
                 mood.restore(request.playerId(), saved);
@@ -494,7 +613,10 @@ public final class ChatService {
                         "error_" + f.kind().name().toLowerCase(Locale.ROOT),
                         UsageRecord.EMPTY,
                         0.0);
-                systemMessage(request, playerMessage(f.kind()));
+                // A follow-up nobody asked for gets no error message (spec 3.5).
+                if (decision.mode() != Mode.CONTINUE) {
+                    systemMessage(request, playerMessage(f.kind()));
+                }
                 release.run();
             }
         }
@@ -526,19 +648,35 @@ public final class ChatService {
         }
     }
 
-    /** Main thread only. Runs a raw model reply through splitter and humanizer and queues it. */
-    private void reply(ClaudeRequest request, String raw, boolean remember, Runnable onDone) {
-        reply(request, raw, remember, onDone, false);
+    /**
+     * What happens once the last line of a public reply was sent: a reply to a triggered message
+     * opens a fresh conversation window, a reply to a CONTINUE message extends it (spec 3.5).
+     * Private replies have no window.
+     */
+    private Runnable windowAction(ClaudeRequest request, boolean cont) {
+        if (request.channel() != Channel.PUBLIC) return null;
+        UUID id = request.playerId();
+        if (cont) return () -> windows.extend(id);
+        return () -> {
+            if (host.isOnline(id)) windows.open(id);
+        };
     }
 
+    /**
+     * Main thread only. Runs a reply through splitter and humanizer and queues it. {@code
+     * fromModel} is false for lines from the local pools, which keep all their parts. {@code
+     * onSent} runs after the last line was sent (not when nothing was sent), before {@code onDone}.
+     */
     private void reply(
             ClaudeRequest request,
             String raw,
             boolean remember,
             Runnable onDone,
-            boolean droppable) {
+            boolean droppable,
+            boolean fromModel,
+            Runnable onSent) {
         try {
-            replyInner(request, raw, remember, onDone, droppable);
+            replyInner(request, raw, remember, onDone, droppable, fromModel, onSent);
         } catch (RuntimeException e) {
             if (onDone != null) onDone.run();
             throw e;
@@ -550,13 +688,15 @@ public final class ChatService {
             String raw,
             boolean remember,
             Runnable onDone,
-            boolean droppable) {
+            boolean droppable,
+            boolean fromModel,
+            Runnable onSent) {
         if (closed) {
             if (onDone != null) onDone.run();
             return;
         }
         Output out = output();
-        List<String> lines = out.splitter().split(raw);
+        List<String> lines = fromModel ? out.splitter().split(raw) : out.splitter().splitPool(raw);
         // Spec 6.1: the stored assistant part is the lines before the humanizer.
         if (remember) {
             memory.record(
@@ -570,9 +710,20 @@ public final class ChatService {
         }
         if (request.channel() == Channel.PRIVATE) echoWhisper(request, out);
         lines = lines.stream().map(out.humanizer()::humanize).toList();
+        Runnable done = onDone;
+        if (onSent != null && !lines.isEmpty()) {
+            done =
+                    () -> {
+                        try {
+                            if (!closed) onSent.run();
+                        } finally {
+                            if (onDone != null) onDone.run();
+                        }
+                    };
+        }
         dispatcher.submit(
                 new ReplyDispatcher.Reply(
-                        request.channel(), request.playerId(), lines, onDone, droppable));
+                        request.channel(), request.playerId(), lines, done, droppable));
     }
 
     private void echoWhisper(ClaudeRequest request, Output out) {

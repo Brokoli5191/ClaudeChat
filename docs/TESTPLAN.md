@@ -42,14 +42,13 @@ Checks that need a real Minecraft client or a live server. Tick them manually. E
 - [ ] Public chat lines written before a "claude" request show up in the answer (e.g. "claude was hab ich grad geschrieben"). In a whisper they are not used.
 - [ ] Stopping the server right after a reply logs no SQLite error.
 ## Phase 6: Laune und Ereignisse
-- [ ] Over a few dozen requests some are refused locally with a line from `refusals.txt` (no API call, no cost), followed by a "bitte" attempt that is answered in PLEAD mode.
-- [ ] After a refusal, plain "bitte" does not move Claude, a real compliment does. The `<<yield>>` tag never appears in the chat.
-- [ ] After six attempts Claude gives in (FORCED_YIELD) and answers the original question.
-- [ ] After giving in, no new refusal happens for 10 minutes for that player.
+- [ ] Over a few dozen requests some are refused locally with a line from `refusals.txt` (no API call, no cost). The next request of that player is always answered normally, however much time passes (no begging needed).
+- [ ] After a refusal, no new refusal happens for that player for 10 minutes after the last one.
+- [ ] A multi-part refusal such as "bin afk | eig nd | aber für dich schon" arrives with all three parts, in order (they are not cut to `output.max-lines`).
 - [ ] With `_Sanax` online, some requests are answered with "frag joe" style lines. The next request of that player is always answered normally, however much time passes. When `_Sanax` asks himself, he is never redirected.
 - [ ] A refusal or redirect line appears in the player's history: ask "claude was hab ich dich vorhin gefragt" afterwards.
 - [ ] Die in lava, then ask "claude was is mit dem Max passiert": the reply refers to the death (check that the event text in the prompt is readable English, not a translation key).
-- [ ] Advancement (chat-announced only), join, quit and sleeping in a bed show up as events, and each can be switched off in `events:`. Events are not listed after 60 minutes.
+- [ ] Advancement (chat-announced only), join, quit and sleeping in a bed show up as events, and each can be switched off in `events:`. Events are not listed after 60 minutes. (`events.join-quit` and `events.sleep` are off by default since 0.2.0, switch them on in `config.yml` to test.)
 - [ ] Claude never comments on events unprompted.
 ## Phase 7: Limits
 - [ ] Two public "claude ..." messages from one player within 5 s: the second is ignored silently. Two `/msg Claude` within 5 s: the second gives a grey "Kurz warten, Ns." message.
@@ -64,13 +63,13 @@ Checks that need a real Minecraft client or a live server. Tick them manually. E
 - [ ] A player who quits in the middle of a multi-line private reply can ask again after rejoining (in-flight is released).
 ## Phase 8: Commands und Websuche
 - [ ] `/claudechat status` (as a normal player) shows version, key source, model, web search state, last API error and the budget of today.
-- [ ] `/claudechat reset` deletes your own history: ask something, `/claudechat reset`, then "claude was hab ich dich gefragt" has no memory. A sulk or pending "frag joe" state is gone too.
+- [ ] `/claudechat reset` deletes your own history: ask something, `/claudechat reset`, then "claude was hab ich dich gefragt" has no memory. A pending refuse or "frag joe" flag and an open conversation window are gone too.
 - [ ] `/claudechat usage` shows your requests and tokens for today and in total. `/claudechat usage all` is refused for non-ops and shows cost per player (today / 30 days) for ops.
 - [ ] A non-op sees only `status`, `reset` and `usage` in tab completion. Ops also see `block`, `unblock`, `mood`, `reload`, `debug`, `usage all` and `reset <player>`.
 - [ ] `/claudechat block <player>` (tab completion lists online players): the blocked player writing "claude ..." in public chat gets no reaction at all, `/msg Claude hi` gets the grey "Claude spricht nicht mit dir." Both stay blocked after a server restart. `/claudechat unblock <player>` (tab completion lists blocked names) reverses it. Blocking an unknown name gives a grey "unbekannt" message.
 - [ ] `/claudechat reset <player>` as op clears that player's history.
-- [ ] `/claudechat mood` shows a sulking player with attempts, a pending redirect, a running refuse cooldown, the mode counts of today and the role breaks of today.
-- [ ] `/claudechat debug` shows in-flight players, semaphore use, last errors, latencies and the database size.
+- [ ] `/claudechat mood` shows players with a pending refuse or redirect flag, a running refuse cooldown, open conversation windows with turn count and remaining seconds, the mode counts of today (including continue and its skips) and the role breaks of today.
+- [ ] `/claudechat debug` shows in-flight players, semaphore use, latencies, the same flags and windows, last errors and the database size.
 - [ ] `/claudechat reload` after editing `config.yml`, `persona.md`, `knowledge.md`, `refusals.txt`, `redirects.txt` or the key file applies each change without restart (for example a new refusal line shows up, a changed `chat-format.public` is used). A broken `config.yml` keeps the old settings and says so.
 - [ ] Reloading several times without a key logs the missing-key error only once. Adding the key and reloading logs the key source, and removing it again logs the error once more.
 - [ ] With a real key and `web-search.enabled: true`, a question about current events ("claude wer hat gestern gewonnen") may trigger a search. `/claudechat usage` shows a search count and the cost includes the search price.
@@ -113,7 +112,7 @@ Nicht Teil von `./gradlew build` (braucht einen Minecraft-Server, auf GitHub Act
 python3 tools/e2e/run_e2e.py
 ```
 
-Das Skript startet einen lokalen Mock der Anthropic-API (`tools/e2e/mock_anthropic.py`), startet `./gradlew runServer` zweimal (`api.base-url` zeigt auf den Mock, der Key ist ein Dummy in `api-key.txt`, `ANTHROPIC_API_KEY` wird nie gesetzt) und steuert das Plugin über `/claudechat simulate <name> <public|private> <text>` (nur Konsole). Geprüft werden: Dateien beim ersten Start, Moduswahl (ANSWER, REFUSE, PLEAD, `<<yield>>`, DERAIL, REDIRECT mit Folgeanfrage), der Request-Body am Mock (Modell, thinking disabled, effort low, keine Sampling-Parameter, Websuche, cache_control, user-Turn am Ende), die verzögerte mehrzeilige Ausgabe, Fehlerfälle (529, 401, Rollenausfall), `/claudechat reload` mit neuem und falschem Key und mit kaputter config, der Verlauf in `history.db` nach dem Neustart und die `outcome`-Spalte samt Migration einer alten Datenbank. Serverlogs landen in `run/e2e-boot-1.log` und `run/e2e-boot-2.log`. Aufruf und Optionen stehen im Kopf von `tools/e2e/run_e2e.py`. Dauer rund drei bis vier Minuten, Exit-Code 0 heißt alles bestanden.
+Das Skript startet einen lokalen Mock der Anthropic-API (`tools/e2e/mock_anthropic.py`), startet `./gradlew runServer` zweimal (`api.base-url` zeigt auf den Mock, der Key ist ein Dummy in `api-key.txt`, `ANTHROPIC_API_KEY` wird nie gesetzt) und steuert das Plugin über `/claudechat simulate <name> <public|private> <text>` (nur Konsole). Geprüft werden: Dateien beim ersten Start, Moduswahl (ANSWER, REFUSE mit Folgeanfrage, DERAIL, REDIRECT mit Folgeanfrage, CONTINUE im Gesprächsfenster mit einem `<<skip>>`), der Request-Body am Mock (Modell, thinking disabled, effort low, keine Sampling-Parameter, Websuche, cache_control, user-Turn am Ende), die verzögerte mehrzeilige Ausgabe, Fehlerfälle (529, 401, Rollenausfall), `/claudechat reload` mit neuem und falschem Key und mit kaputter config, der Verlauf in `history.db` nach dem Neustart und die `outcome`-Spalte samt Migration einer alten Datenbank. Serverlogs landen in `run/e2e-boot-1.log` und `run/e2e-boot-2.log`. Aufruf und Optionen stehen im Kopf von `tools/e2e/run_e2e.py`. Dauer rund drei bis vier Minuten, Exit-Code 0 heißt alles bestanden.
 
 Für ein veröffentlichtes Jar: `python3 tools/e2e/run_e2e.py --server-dir DIR` (frischer Paper-Ordner mit `paper.jar` und nur dem Release-Jar in `plugins/`; das Skript startet dort `java -jar paper.jar nogui`).
 
@@ -123,3 +122,20 @@ Nicht durchgeführt. Die aktuelle mineflayer-Version (4.39.0, Stand September 20
 
 - [ ] Ein Spieler im Offline-Mode (oder echter Client) schreibt `claude wie bekomm ich netherite`: mehrzeilige verzögerte Antwort im LPC-Look.
 - [ ] `/msg Claude hallo` und danach `/r noch was`: Echo und Antwort im Vanilla-Flüsterformat, `/r` wird von Claude beantwortet.
+
+## Fix 3 (0.2.0): natürlicherer Claude
+
+Automatisch geprüft: `ChatServiceTest` (Gesprächsfenster, REFUSE mit Folgeanfrage, Skip), `ConversationWindowsTest`, `NameMentionTest`, `OutputSplitterTest`, `HumanizerTest`, `ShutdownBudgetTest`, `PluginConfigTest` (Defaults, entfernte Schlüssel, Systemprompt gegen die Golden-Datei) und `tools/e2e/run_e2e.py`. Offen sind die Punkte mit echtem Client und echtem Key.
+
+- [ ] Die Antworten haben kein doppeltes Präfix mehr: nie "[AI] Claude: claude: ...", nie ein Pfeil, Anführungszeichen oder "antwort:" am Zeilenanfang.
+- [ ] Claude schreibt meist eine Zeile, nie mehr als zwei. Tippfehler sind selten (rund 4 % der Zeilen mit mindestens vier Wörtern), nie in kurzen Zeilen.
+- [ ] Gespräch: "claude wie geht's" und danach, ohne "claude", "und bei dir?": Claude antwortet. Wenige Sekunden später noch eine Nachricht: Claude antwortet wieder. Nach 60 s ohne Nachricht ist das Fenster zu: eine Nachricht ohne "claude" bekommt keine Antwort.
+- [ ] Im Fenster schreibt der Spieler an jemand anderen ("Max komm mal"): Claude bleibt still und das Fenster ist danach zu. "Maxi" (wenn ein Max online ist) beendet es nicht. Auch wenn ein Spieler mit "_" im Namen erwähnt wird, wird er erkannt.
+- [ ] Im Fenster eine Nachricht, die nicht an Claude geht ("komm dc"): Claude bleibt meistens still (Skip). Es erscheint nie ein `<<skip>>` im Chat.
+- [ ] Nach 8 Antworten im Fenster ist es zu. Eine neue Nachricht mit "claude" startet es wieder.
+- [ ] Eine zweite Person schreibt im Fenster eines anderen Spielers ohne "claude": keine Reaktion von Claude.
+- [ ] Beim Verlassen des Servers (und bei `/claudechat reset`) endet das Fenster.
+- [ ] Nach einer Ablehnung ("bin afk | eig nd | aber für dich schon") wird die nächste Anfrage des Spielers beantwortet, egal ob mit oder ohne "claude" (im Fenster). Kein Betteln nötig.
+- [ ] Mehrere Spieler gleichzeitig mit offenem Fenster: jeder bekommt nur Antworten auf seine eigenen Nachrichten, die öffentliche Ausgabe verschachtelt nicht.
+- [ ] Server stoppen (auch während einer Anfrage): `onDisable` dauert insgesamt höchstens rund 5 Sekunden.
+- [ ] Join, Quit und Schlafen tauchen nicht mehr als Ereignisse auf (Default aus).
