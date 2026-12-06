@@ -13,7 +13,7 @@ Orchestrator log. One line per step, newest phase last. Implementation by `phase
 | fix-3 | PASS | 323 | v0.2.0 |
 | fix-4 | PASS | 330 | v0.2.1 |
 | fix-5 | PASS | 364 | v0.3.0 |
-| fix-6 | PASS | 413 | v0.4.0 |
+| fix-6 | PASS | 416 | v0.4.0 |
 
 ## fix-2
 
@@ -79,4 +79,6 @@ Orchestrator decisions: Sonnet 5.5 rejects `thinking: {type: "disabled"}` with a
 - [x] Implementation items 1-5, 7, 8 (phase-implementer): b34737d, 413 tests, E2E 81/81. NameMention removed, RecentLines (in memory, last 8 per player and public), Humanizer.humanizePool skips the lol strip for pool lines, guard is Spec 6.4, persona backup collision -> persona.md.bak-v3.2
 - [x] knowledge.md sources and corrections in DECISIONS.md
 - [x] Review (phase-reviewer): PASS, 413 tests, E2E 81/81, migration run on real 0.3.0/0.2.1/0.1.3 installs, 4 of 5 mutations caught. Nits: no test that the flag is consumed when the original is sent after a failed retry, a retry answering <<skip>> drops the first reply (outside CONTINUE logged as skip_outside_continue), lines enter RecentLines before the dispatcher sends them
-- [x] version=0.4.0, push session branch and main
+- [x] version=0.4.0 (e554b7d)
+- [x] Push to main rejected: main had 3 web edits by the user (persona.md, redirects.txt, before the fix-6 request). Merged (944a7e1): persona.md stays v4 (later explicit request), redirects.txt change taken; migration 3->4 replaces an unchanged 0.3.0 redirects.txt. Snapshot tests adjusted plus 3 migration tests (d468b77, 416 tests, E2E 81/81), checked by orchestrator
+- [x] Push session branch and main
