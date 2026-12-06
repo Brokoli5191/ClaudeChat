@@ -12,6 +12,7 @@ Orchestrator log. One line per step, newest phase last. Implementation by `phase
 | fix-2 | PASS | 259 | v0.1.3 |
 | fix-3 | PASS | 323 | v0.2.0 |
 | fix-4 | PASS | 330 | v0.2.1 |
+| fix-5 | PASS | 364 | v0.3.0 |
 
 ## fix-2
 
@@ -62,6 +63,6 @@ Orchestrator decisions: text blocks at a citation boundary are concatenated as d
 - [x] Item 5 (user decision after a question): collect up to 3 untriggered follow-ups while a request is in flight, run them as one CONTINUE if the window is still open. 638e143, 364 tests, E2E 79/79
 - [x] Review (phase-reviewer): PASS, 364 tests, E2E 79/79, migration run on real 0.2.1 and 0.1.3 configs, 4 mutations caught. Nits: enchantment names that are common words ("Power I think" -> "Power 1 think"), German names unverified (Vorstoss, Durchbruch, Windstoss), stale "cannot happen" comment in flushOnMain, a batch kept behind a triggered request is sent after that answer
 - [x] version=0.3.0, push session branch and main
-- [ ] Release v0.3.0 with ClaudeChat-0.3.0.jar
-- [ ] E2E with the released jar on a fresh Paper 26.3 server
-- [ ] Upgrade test 0.2.1 -> 0.3.0 on a real server
+- [x] Release v0.3.0 with ClaudeChat-0.3.0.jar (run 47661027235 green on first attempt, sha256 37b1715f…1b5f1672)
+- [x] E2E with the released jar on a fresh Paper 26.3 server: 2x 79/79, no brokoli5191 stack frames
+- [x] Upgrade test 0.2.1 -> 0.3.0 on a real server: config-version 2 -> 3, bak-v2 written, system-prompt v3, custom chat-format.public kept, persona.md replaced, second start changes nothing
