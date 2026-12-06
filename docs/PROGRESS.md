@@ -43,8 +43,8 @@ Orchestrator decisions: "-" prefix only as list marker (coordinates), pool lines
 
 Scope: (1) <<skip>> outside CONTINUE: nothing sent, no pair, outcome skip_outside_continue, mood restored so REFUSE/REDIRECT flag stays, (2) PromptBuilder skips pairs with an empty part, MemoryService never stores one, one-time cleanup of empty pairs in history.db, (3) stale "plead attempt" comment in ChatService.
 
-- [ ] Implementation (phase-implementer)
-- [ ] Review (phase-reviewer)
-- [ ] version=0.2.1, push session branch and main
+- [x] Implementation (phase-implementer): 9c31beb, 330 tests, E2E 74/74
+- [x] Review (phase-reviewer): PASS, 330 tests, E2E 74/74. Nits: cleanup SQL trims only ASCII whitespace (PromptBuilder still skips Unicode-blank pairs), DELETE and user_version not in one transaction (harmless rerun), fully-qualified logger in MemoryService
+- [x] version=0.2.1, push session branch and main
 - [ ] Release v0.2.1 with ClaudeChat-0.2.1.jar
 - [ ] E2E with the released jar on a fresh Paper 26.3 server
