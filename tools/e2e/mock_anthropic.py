@@ -113,8 +113,15 @@ def make_handler(state):
             elif "[mode: DERAIL" in text:
                 answer = "hast du das neue video gesehen"
             elif "REPEATME" in text.rsplit("[message from", 1)[-1]:
-                # Always the same line, unless the plugin's repetition note ends the user turn.
-                answer = "diesmal anders" if text.rstrip().endswith(NOTE) else "immer dasselbe"
+                # Always the same line (3+ words), unless the plugin's repetition note ends the turn.
+                answer = "diesmal ganz anders" if text.rstrip().endswith(NOTE) else "das sag ich immer"
+            elif "SHORTREPEAT" in text.rsplit("[message from", 1)[-1]:
+                # A one-word line, said again and again: never a retry (spec 6.4).
+                answer = "jo"
+            elif "SKIPRETRY" in text.rsplit("[message from", 1)[-1]:
+                # The same 3+ word line, and a <<skip>> when the repetition note is there: the
+                # plugin must send the original reply.
+                answer = "<<skip>>" if text.rstrip().endswith(NOTE) else "das habe ich schon gesagt"
             else:
                 answer = state.next_answer()
             self._send(

@@ -216,3 +216,34 @@ Quellen:
 - Beim Release-Push war `main` nicht mehr auf 0.3.0 (2835d5a): drei Web-Edits des Nutzers vom 6. 12. 2026, 18:01 bis 18:33 Wiener Zeit (10b25e6 und 853ebf4 an `persona.md`, 0adfec9 an `redirects.txt`). Sie liegen zeitlich vor dem fix-6-Auftrag (19:08 Wiener Zeit).
 - `persona.md`: Der fix-6-Auftrag verlangt, die Persona wörtlich durch v4 zu ersetzen. Der spätere, ausdrückliche Auftrag gilt, der Merge-Konflikt ist zugunsten von v4 gelöst. Die Web-Edits bleiben in der Git-History (853ebf4) und sind nicht im Release: "clownst herum", "der wichtigste Spieler", Namensansprache "nur wenn sinnvoll" (widerspricht auch "Don't address players by name." im Kernprompt v4), Insider bis auf _Sanax entfernt, Beispiele "was wo finden?" und "bau selber", die beiden `<<skip>>`-Beispiele entfernt.
 - `redirects.txt`: Die entfernte Zeile "ich bin nd die hotline | frag {alias}" kollidiert mit nichts und ist übernommen. Die Migration 3→4 ersetzt eine unveränderte `redirects.txt` von 0.3.0 nach der allgemeinen Regel durch die neue, eine geänderte bleibt mit Warnung.
+
+## fix-7 / Spec 5.1: Kernprompt v5 (Entscheidung des Orchestrators)
+
+Nur die Namenszeile ändert sich: "- Address players by name only when it makes sense." statt "- Don't address players by name." (sha256 `554953d1...`). Default-`system-prompt` in `config.yml`, Spec 5.1 und Golden-Datei `src/test/resources/kernprompt.txt`. Die `persona.md` (zusammengeführt) kam fertig vom Orchestrator und ist unverändert.
+
+## fix-7 / Spec 2.2: Chatformat und UTF-8 (Entscheidung des Orchestrators, Prüfung eigene Entscheidung)
+
+- Default `chat-format.public` ist `&c&l[ᴀɪ] &7{name} &7» &f{message}` (U+1D00 U+026A, U+00BB). Die Zeile soll aussehen wie die eines Spielers mit LuckPerms-Rang. Ein Farbcode setzt die Formatierung zurück, deshalb sind Name und "»" nicht fett.
+- Geprüft an den Bytecodes des Paper-API-Jars (26.3 build 273, kein Sources-Jar vorhanden, `javap -c`): `FileConfiguration.load(File)` liest mit `InputStreamReader(..., UTF_8)`, `FileConfiguration.save(File)` schreibt mit `OutputStreamWriter(..., UTF_8)`, `JavaPlugin.reloadConfig` und `getTextResource` lesen ebenfalls mit UTF_8, `JavaPlugin.saveResource` kopiert Bytes. `YamlConfiguration.loadFromString` komponiert über `UnicodeReader` mit den UTF-8-Bytes des Strings. Die `DumperOptions` von Bukkit setzen `allowUnicode` nicht, der SnakeYAML-Default ist `true`; ein Test belegt, dass `saveToString` "ᴀɪ" wörtlich schreibt und nicht als `\u`-Escape. Java 18+ hat ohnehin UTF-8 als Standard, die Dateien hängen also nicht an der Locale des Servers.
+- Eigene Entscheidung: Unser eigener Code gibt den Zeichensatz trotzdem explizit an. `ConfigMigration` und `PluginState` lesen `config.yml` mit `Files.readString(path, UTF_8)` und `loadFromString` statt `YamlConfiguration.load(File)`/`loadConfiguration(File)`. Geschrieben wird schon seit fix-6 mit `Files.writeString(..., UTF_8)`.
+- Eigene Entscheidung: `ChatService.DEFAULT_PUBLIC` (Rückfall bei ungültiger Vorlage) ist derselbe neue Text, ein Test vergleicht ihn mit dem Wert in der gebündelten `config.yml`.
+- E2E: Das Skript startet den Server mit `LC_ALL=C.UTF-8` und `-Dstdout.encoding=UTF-8` und liest die Ausgabe als UTF-8, sonst käme das Zeichen in der Konsole als "?" an.
+
+## fix-7 / Spec 6.4: Wiederholungsschutz (Entscheidung des Orchestrators, Umsetzung eigene Entscheidung)
+
+- Zeilen mit höchstens 2 Wörtern (nach dem Normalisieren) lösen nie einen Retry aus. Ein Retry kommt nur, wenn eine Zeile mit 3 oder mehr Wörtern einer gemerkten entspricht.
+- Antwortet der Retry mit `<<skip>>`, geht in jedem Modus die ursprüngliche Antwort raus. Das ersetzt die fix-6-Regel (CONTINUE: Skip, sonst `skip_outside_continue`).
+- Eigene Entscheidung zum Request-Log: Der Retry bekommt das Ergebnis `skip` (Modus wie beim ersten Request), Kosten und Nutzung werden erfasst. Ein `skip` mit direkt davor stehendem `repeat` heißt also "Original gesendet". Der Fall zählt weder in `diagnostics.skip()` noch als Fehler in `/claudechat debug`, weil nichts übersprungen und nichts fehlgeschlagen ist.
+- Zeilen werden erst beim tatsächlichen Senden gemerkt: `ReplyDispatcher.Reply` hat einen neuen Rückruf `onLineSent(index)`, den der Dispatcher nach `sender.send` pro Zeile aufruft (öffentlich und privat, Modell- und Poolzeilen, weiter in der Form vor dem Humanizer). Verworfene Zeilen (Shutdown, volle Warteschlange, Spieler bei Whisper offline) werden nicht gemerkt, Tippzeilen (droppable) nie. Das Merken in `replyInner` beim Einreihen entfällt.
+- Eigene Entscheidung: `RecentLines.record` speichert weiter alle Zeilen (auch kurze), nur `repeats` überspringt Zeilen unter 3 Wörtern. So bleibt `MIN_WORDS` an einer Stelle änderbar.
+- Das REFUSE/REDIRECT-Flag wird in `CONTINUE` verbraucht, sobald eine Antwort gesendet wird: nach dem Retry mit gesendeter Antwort und nach dem Senden des Originals (Skip, Fehler, leer, Refusal des Retry). Tests für beide Wege.
+
+## fix-7 / Spec 11: Migration 4→5 (Entscheidung des Nutzers, Details des Orchestrators)
+
+- Schritt 3→4 zielt jetzt auf `migration/v4/` (Kopie von Release 0.4.0, Commit 595aa30), Schritt 4→5 auf den mitgelieferten Default. Jede ältere Installation geht durch jeden Schritt mit eigener Sicherung (`bak-v1` bis `bak-v4`).
+- `persona.md` wird immer ersetzt, die alte als `persona.md.bak-v4` gesichert (Entscheidung des Orchestrators: auch wenn sie noch der unveränderte v4-Default war; belegt: `.bak-v4.2` wie in fix-6), das Log nennt die Sicherung.
+- `chat-format.public` wird immer durch den neuen Default ersetzt. Der alte Wert steht in `config.yml.bak-v4` (normale Schrittsicherung) und im Log: `chat-format.public replaced with the new default, old value: '...' (also in config.yml.bak-v4)`. Die Flüsterformate bleiben.
+- Der Systemprompt wird nur ersetzt, wenn er noch dem v4-Default entspricht (das macht die allgemeine Regel, dann ist er der v5-Default). Ein eigener Prompt bleibt, das Log nennt in einer Zeile, dass der neue Default die Namenszeile geändert hat.
+- Eigene Entscheidung: Die Warnung "eigene Persona behalten" aus einem früheren Schritt entfällt auch, wenn Schritt 4→5 die Datei ersetzt (die Meldung "persona.md replaced ..." zählt wie "persona.md was customized ...").
+- Eigene Entscheidung: Ist der alte Wert von `chat-format.public` schon der neue Default, gibt es keine Logzeile.
+- `knowledge.md`, `refusals.txt`, `redirects.txt` sind in v4 und v5 gleich: allgemeine Regel, nichts ändert sich.

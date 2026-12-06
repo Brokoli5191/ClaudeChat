@@ -5,6 +5,7 @@ import brokoli5191.claudechat.model.Channel;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -32,12 +33,27 @@ public final class ReplyDispatcher {
      * One reply to play. {@code onDone} runs after the last line, or when the reply is dropped or
      * aborted, so the caller can release its in-flight state. May be null. A {@code droppable}
      * reply (a "still typing" line) is never worth a real answer: it is dropped first when the
-     * public queue overflows.
+     * public queue overflows. {@code onLineSent} (may be null) gets the index of each line right
+     * after it was handed to the sender, so lines that were dropped are never reported.
      */
     public record Reply(
-            Channel channel, UUID playerId, List<String> lines, Runnable onDone, boolean droppable) {
+            Channel channel,
+            UUID playerId,
+            List<String> lines,
+            Runnable onDone,
+            boolean droppable,
+            IntConsumer onLineSent) {
         public Reply(Channel channel, UUID playerId, List<String> lines, Runnable onDone) {
-            this(channel, playerId, lines, onDone, false);
+            this(channel, playerId, lines, onDone, false, null);
+        }
+
+        public Reply(
+                Channel channel,
+                UUID playerId,
+                List<String> lines,
+                Runnable onDone,
+                boolean droppable) {
+            this(channel, playerId, lines, onDone, droppable, null);
         }
     }
 
@@ -117,6 +133,7 @@ public final class ReplyDispatcher {
             finish(reply);
             throw e;
         }
+        if (reply.onLineSent() != null) reply.onLineSent().accept(index);
         int next = index + 1;
         if (next >= reply.lines().size()) {
             finish(reply);

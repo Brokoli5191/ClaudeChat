@@ -59,7 +59,7 @@ class PluginStateTest {
 
     @Test
     void editedConfigAndPersonaAreRead() throws Exception {
-        Files.writeString(dir.resolve("config.yml"), "config-version: 4\nmodel: other\nlimits:\n  cooldown-seconds: 9\n");
+        Files.writeString(dir.resolve("config.yml"), "config-version: 5\nmodel: other\nlimits:\n  cooldown-seconds: 9\n");
         Files.writeString(dir.resolve("persona.md"), "grumpy test persona");
         var s = load(true).state();
         assertEquals("other", s.config().model());

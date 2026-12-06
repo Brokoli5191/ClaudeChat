@@ -42,6 +42,10 @@ DUMMY_KEY_BAD = "sk-test-BAD"
 
 results = []
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+# The public chat format (fix-7): "[ᴀɪ] Claude » message", the badge is U+1D00 U+026A.
+BADGE = "[\u1d00\u026a]"
+PREFIX = BADGE + " Claude \u00bb "
+CLAUDE = "Claude \u00bb "
 
 
 def check(name, ok, detail=""):
@@ -55,6 +59,9 @@ class Server:
     def __init__(self, label):
         self.logfile = open(RUN / ("e2e-%s.log" % label.replace(" ", "-")), "w", encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+        # The console log carries the badge: make the server's stdout UTF-8 whatever the locale is.
+        env["LC_ALL"] = "C.UTF-8"
+        env["JAVA_TOOL_OPTIONS"] = (env.get("JAVA_TOOL_OPTIONS", "") + " -Dstdout.encoding=UTF-8 -Dfile.encoding=UTF-8").strip()
         if STANDALONE_JAR is not None:
             cmd, cwd = [str(Path(os.environ.get("JAVA_HOME", "/usr/lib/jvm/java-25-openjdk-amd64")) / "bin" / "java"),
                         "-jar", str(STANDALONE_JAR), "nogui"], RUN
@@ -67,6 +74,8 @@ class Server:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             bufsize=1,
             env=env,
         )
@@ -262,7 +271,7 @@ def main():
 
     # ---- ANSWER with a multi-line, delayed reply ----------------------------------------------
     n0 = len(state.snapshot())
-    since, lines = say(srv, "Max", "public", "claude wie bekomm ich netherite", expect=r"Claude: nervst", settle=0.3)
+    since, lines = say(srv, "Max", "public", "claude wie bekomm ich netherite", expect=r"Claude \u00bb nervst", settle=0.3)
     reqs = state.snapshot()[n0:]
     check("ANSWER: exactly one request reached the mock", len(reqs) == 1, str(len(reqs)))
     if reqs:
@@ -287,16 +296,16 @@ def main():
         check("headers: x-api-key is the file key, anthropic-version 2023-06-01",
               h.get("x-api-key") == DUMMY_KEY_ONE and h.get("anthropic-version") == "2023-06-01", str(h.get("x-api-key")))
         check("request path /v1/messages", r["path"] == "/v1/messages")
-    out = [(t, re.sub(r"^.*?Claude: ", "", l)) for t, l in lines if "[AI] Claude: " in l or re.search(r"\]: \[AI\] Claude: ", l)]
+    out = [(t, re.sub(r"^.*?Claude \u00bb ", "", l)) for t, l in lines if PREFIX in l or re.search(r"\]: " + re.escape(PREFIX), l)]
     # The mock sends "claude: auf höhe 15 im nether" and "nervst": the model prefix is stripped, and
     # max-lines is 2.
     check("output: two lines in order, the model's 'claude:' prefix is stripped", [x for _, x in out] == ["auf höhe 15 im nether", "nervst"], str(out))
-    check("output: never a doubled 'Claude: claude:'", not any(re.search(r"Claude: claude:", l, re.I) for _, l in lines))
+    check("output: never a doubled 'Claude » claude:'", not any(re.search(r"Claude \u00bb claude:", l, re.I) for _, l in lines))
     if len(out) == 2:
         gap = out[1][0] - out[0][0]
         # "nervst" (6 chars): 500 + 40 * 6 = 740 ms. Allow tick and I/O jitter.
         check("output: line 2 delayed about 0.74 s (%.2f s)" % gap, 0.55 <= gap <= 1.5)
-    check("output: lines carry the public chat format", any("[AI] Claude: " in l for _, l in lines))
+    check("output: lines carry the public chat format", any(PREFIX in l for _, l in lines))
 
     # ---- private channel ----------------------------------------------------------------------
     since, lines = say(srv, "Max", "private", "claude hi", expect=r"nervst", settle=0.3)
@@ -307,12 +316,12 @@ def main():
     write_config(port, refuse=1.0)
     reload_cfg(srv)
     n0 = len(state.snapshot())
-    _, lines = say(srv, "Max", "public", "claude was ist ein ghast", expect=r"Claude: .+", settle=0.5)
+    _, lines = say(srv, "Max", "public", "claude was ist ein ghast", expect=r"Claude \u00bb .+", settle=0.5)
     check("REFUSE: no API call", len(state.snapshot()) == n0)
-    check("REFUSE: a line from refusals.txt reached the chat", any("[AI] Claude: " in l for _, l in lines))
+    check("REFUSE: a line from refusals.txt reached the chat", any(PREFIX in l for _, l in lines))
     # refuse-chance is still 1.0: if the next request were rolled it would be refused again.
     n0 = len(state.snapshot())
-    say(srv, "Max", "public", "claude bitte", expect=r"Claude: nervst", settle=0.5)
+    say(srv, "Max", "public", "claude bitte", expect=r"Claude \u00bb nervst", settle=0.5)
     new = state.snapshot()[n0:]
     content = new[0]["body"]["messages"][-1]["content"] if new else ""
     check("after REFUSE the next request is ANSWER without rolling (API call, no begging)",
@@ -322,7 +331,7 @@ def main():
           len(last_msgs) >= 3 and last_msgs[-3]["content"] == "claude was ist ein ghast" and last_msgs[-2]["role"] == "assistant",
           str(last_msgs[-3:]))
     n0 = len(state.snapshot())
-    say(srv, "Max", "public", "claude und noch eine frage", expect=r"Claude: nervst", settle=0.5)
+    say(srv, "Max", "public", "claude und noch eine frage", expect=r"Claude \u00bb nervst", settle=0.5)
     new = state.snapshot()[n0:]
     check("refuse cooldown: no second refuse right after the first, although refuse-chance is 1.0",
           len(new) == 1 and new[0]["body"]["messages"][-1]["content"].startswith("[mode: ANSWER]"))
@@ -342,8 +351,8 @@ def main():
     write_config(port, redirect=1.0)
     reload_cfg(srv)
     n0 = len(state.snapshot())
-    _, lines = say(srv, "Anna", "public", "claude wie baut man einen portal", expect=r"Claude: .*(joe|sanax)", settle=0.5)
-    redirect_lines = [l for _, l in lines if "[AI] Claude: " in l]
+    _, lines = say(srv, "Anna", "public", "claude wie baut man einen portal", expect=r"Claude \u00bb .*(joe|sanax)", settle=0.5)
+    redirect_lines = [l for _, l in lines if PREFIX in l]
     check("REDIRECT: a line naming joe or sanax, no API call",
           len(state.snapshot()) == n0 and any(re.search(r"joe|sanax", l) for l in redirect_lines), str(redirect_lines))
     write_config(port)
@@ -359,7 +368,7 @@ def main():
 
     # ---- conversation window: triggered message, a skip, a question, two skips ------------------
     n0 = len(state.snapshot())
-    say(srv, "Eva", "public", "claude wie funktioniert ein nether portal", expect=r"Claude: nervst", settle=0.5)
+    say(srv, "Eva", "public", "claude wie funktioniert ein nether portal", expect=r"Claude \u00bb nervst", settle=0.5)
     check("window: the triggered message was a normal request", len(state.snapshot()) == n0 + 1)
     # Follow-up 1: "krass" is not meant for Claude, the mock answers <<skip>>. The window stays open.
     n0 = len(state.snapshot())
@@ -368,10 +377,10 @@ def main():
     check("skip: 'krass' reached the mock in mode CONTINUE",
           len(new) == 1 and new[0]["body"]["messages"][-1]["content"].startswith("[mode: CONTINUE]"))
     check("skip: nothing is sent, and the tag never reaches the chat",
-          not any("[AI] Claude:" in l or "<<" in l for _, l in lines), str([l for _, l in lines][-3:]))
+          not any(PREFIX.strip() in l or "<<" in l for _, l in lines), str([l for _, l in lines][-3:]))
     # Follow-up 2: the question right after the skip is still answered (mode CONTINUE).
     n0 = len(state.snapshot())
-    since, lines = say(srv, "Eva", "public", "und wie lange dauert das", expect=r"Claude: nervst", settle=0.5)
+    since, lines = say(srv, "Eva", "public", "und wie lange dauert das", expect=r"Claude \u00bb nervst", settle=0.5)
     new = state.snapshot()[n0:]
     content = new[0]["body"]["messages"][-1]["content"] if new else ""
     check("CONTINUE: the question after a skip reached the mock in mode CONTINUE",
@@ -381,7 +390,7 @@ def main():
     check("CONTINUE: the previous exchange comes through the history, the skip left no pair",
           len(msgs) >= 3 and msgs[-3]["content"] == "claude wie funktioniert ein nether portal" and msgs[-2]["role"] == "assistant",
           str(msgs[-3:]))
-    check("CONTINUE: the answer is in the chat log", any("[AI] Claude: nervst" in l for _, l in lines))
+    check("CONTINUE: the answer is in the chat log", any(PREFIX + "nervst" in l for _, l in lines))
     since = srv.mark()
     srv.cmd("claudechat mood")
     srv.wait_for(r"Rollenausf", since=since, timeout=10)
@@ -395,7 +404,7 @@ def main():
     srv.cmd("claudechat simulate Eva public krass")
     time.sleep(0.5)
     srv.cmd("claudechat simulate Eva public und was kostet das")
-    srv.wait_for(r"Claude: nervst", since=since, timeout=15)
+    srv.wait_for(r"Claude \u00bb nervst", since=since, timeout=15)
     time.sleep(0.5)
     new = state.snapshot()[n0:]
     last = new[-1]["body"]["messages"][-1]["content"] if new else ""
@@ -403,7 +412,7 @@ def main():
           len(new) == 2 and "[message from Eva]\nkrass" in new[0]["body"]["messages"][-1]["content"], str(len(new)))
     check("in flight: the collected question was sent as CONTINUE and answered",
           last.startswith("[mode: CONTINUE]") and "[message from Eva]\nund was kostet das" in last
-          and any("[AI] Claude: nervst" in l for _, l in srv.after(since)), last[:120])
+          and any(PREFIX + "nervst" in l for _, l in srv.after(since)), last[:120])
     # Skips never end the window (fix-6): two in a row, and the window is still open.
     for i in (1, 2):
         n0 = len(state.snapshot())
@@ -418,17 +427,17 @@ def main():
           len(new) == 1 and new[0]["body"]["messages"][-1]["content"].startswith("[mode: CONTINUE]"), str(len(new)))
     # Web search shaped reply: only the text after the tool blocks reaches the chat.
     since, lines = say(srv, "Eva", "public", "claude WEBSEARCH welche version ist aktuell", expect=r"26\.3 ist die neueste", settle=0.5)
-    chat = [l for _, l in lines if "[AI] Claude: " in l]
+    chat = [l for _, l in lines if PREFIX in l]
     check("web search: exactly the post-tool line is shown, without the text before the tool call",
-          len(chat) == 1 and re.search(r"Claude: java 26\.3 ist die neueste$", chat[0], re.I) and not any("schau kurz" in l for _, l in lines),
+          len(chat) == 1 and re.search(r"Claude \u00bb java 26\.3 ist die neueste$", chat[0], re.I) and not any("schau kurz" in l for _, l in lines),
           str(chat))
     # A message of somebody else without the trigger word never counts for Eva's window.
     n0 = len(state.snapshot())
-    say(srv, "Eva", "public", "claude noch eine frage", expect=r"Claude: nervst", settle=0.5)
+    say(srv, "Eva", "public", "claude noch eine frage", expect=r"Claude \u00bb nervst", settle=0.5)
     n1 = len(state.snapshot())
     since, lines = say(srv, "Tom", "public", "und was meinst du", settle=1.5)
     check("another player's untriggered message is not a request",
-          len(state.snapshot()) == n1 and n1 == n0 + 1 and not any("[AI] Claude:" in l for _, l in lines))
+          len(state.snapshot()) == n1 and n1 == n0 + 1 and not any(PREFIX.strip() in l for _, l in lines))
     # Eva names another online player: an ordinary CONTINUE request now, the model decides (fix-6).
     n2 = len(state.snapshot())
     since, lines = say(srv, "Eva", "public", "tom schau mal", settle=1.5)
@@ -438,22 +447,40 @@ def main():
           and "[message from Eva]\ntom schau mal" in new[0]["body"]["messages"][-1]["content"], str(len(new)))
 
     # ---- repetition guard: the same line twice makes one retry with the note ---------------------
-    say(srv, "Anna", "public", "claude REPEATME eins", expect=r"Claude: immer dasselbe", settle=1.0)
+    say(srv, "Anna", "public", "claude REPEATME eins", expect=r"Claude \u00bb das sag ich immer", settle=1.0)
     n3 = len(state.snapshot())
-    since, lines = say(srv, "Max", "public", "claude REPEATME zwei", expect=r"Claude: diesmal anders", settle=1.0)
+    since, lines = say(srv, "Max", "public", "claude REPEATME zwei", expect=r"Claude \u00bb diesmal ganz anders", settle=1.0)
     new = state.snapshot()[n3:]
-    shown = [l for _, l in lines if "[AI] Claude: " in l]
+    shown = [l for _, l in lines if PREFIX in l]
     check("repeat guard: a public line said to another player makes exactly one retry with the note last",
           len(new) == 2 and not new[0]["body"]["messages"][-1]["content"].endswith("Say it differently.")
           and new[1]["body"]["messages"][-1]["content"] == new[0]["body"]["messages"][-1]["content"] + "\n" + mock_anthropic.NOTE,
           str(len(new)))
-    check("repeat guard: only the new line reached the chat", len(shown) == 1 and shown[0].endswith("diesmal anders"), str(shown))
+    check("repeat guard: only the new line reached the chat", len(shown) == 1 and shown[0].endswith("diesmal ganz anders"), str(shown))
+
+    # ---- repetition guard (fix-7): short lines never retry, a skipping retry sends the original --
+    n4 = len(state.snapshot())
+    say(srv, "Anna", "public", "claude SHORTREPEAT eins", expect=r"Claude \u00bb jo$", settle=0.8)
+    since, lines = say(srv, "Eva", "public", "claude SHORTREPEAT zwei", expect=r"Claude \u00bb jo$", settle=0.8)
+    new = state.snapshot()[n4:]
+    check("repeat guard: a one-word line said twice makes no retry (two requests, no note)",
+          len(new) == 2 and not any(r["body"]["messages"][-1]["content"].endswith(mock_anthropic.NOTE) for r in new), str(len(new)))
+    check("repeat guard: the short line reached the chat both times",
+          any(PREFIX + "jo" in l for _, l in lines))
+    n5 = len(state.snapshot())
+    say(srv, "Anna", "public", "claude SKIPRETRY eins", expect=r"Claude \u00bb das habe ich schon gesagt", settle=0.8)
+    since, lines = say(srv, "Eva", "public", "claude SKIPRETRY zwei", expect=r"Claude \u00bb das habe ich schon gesagt", settle=1.0)
+    new = state.snapshot()[n5:]
+    shown = [l for _, l in lines if PREFIX + "das habe ich schon gesagt" in l]
+    check("repeat guard: the retry answers <<skip>>, the original reply is sent",
+          len(new) == 3 and new[2]["body"]["messages"][-1]["content"].endswith(mock_anthropic.NOTE) and len(shown) == 1,
+          "%d requests, shown=%s" % (len(new), shown))
 
     # ---- failures ------------------------------------------------------------------------------
     _, lines = say(srv, "Max", "private", "claude FAIL529", expect=r"ausgelastet", settle=0.3)
     check("HTTP 529: grey busy notice", any("ausgelastet" in l for _, l in lines))
-    _, lines = say(srv, "Max", "public", "claude BREAKROLE", expect=r"Claude: .+", settle=0.5)
-    shown = [l for _, l in lines if "[AI] Claude: " in l]
+    _, lines = say(srv, "Max", "public", "claude BREAKROLE", expect=r"Claude \u00bb .+", settle=0.5)
+    shown = [l for _, l in lines if PREFIX in l]
     check("role break replaced by a pool line", shown and not any("als KI" in l for l in shown), str(shown))
 
     # ---- reload with a new key, broken config, bad key -----------------------------------------

@@ -73,7 +73,7 @@ public record PluginState(
         Path configFile = dir.resolve("config.yml");
         if (Files.isRegularFile(configFile)) {
             try {
-                user.load(configFile.toFile());
+                user.loadFromString(Files.readString(configFile, StandardCharsets.UTF_8));
             } catch (IOException | InvalidConfigurationException e) {
                 if (strict) {
                     throw new IllegalStateException("config.yml is invalid: " + e.getMessage(), e);

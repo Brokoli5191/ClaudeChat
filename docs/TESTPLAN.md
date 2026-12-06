@@ -181,3 +181,18 @@ Automatisch geprüft: `ChatServiceTest` (Skips schließen nie, Name eines andere
 - [ ] Dabei: Mit eigenem Modell oder eigenen Preisen bleiben beide, und das Log sagt es.
 - [ ] Dabei: `knowledge.md` enthält danach den Block "## Neuere Versionen" genau einmal (leere Datei: nur der Block, eigene Datei: eigener Text, Leerzeile, Block). Ein zweiter Start ändert nichts.
 - [ ] Update einer echten 0.1.3- und einer 0.2.1-Installation: alle Stufen in einem Start, `bak-v1`/`bak-v2`/`bak-v3` vorhanden (bei 0.2.1 ohne `bak-v1`).
+
+## Fix 7 (0.4.1): Chatformat, Wiederholungsschutz, Migration 4→5
+
+Automatisch geprüft: `ChatTemplateTest` (Stil des Standardformats), `ChatServiceTest` (Wiederholungsschutz, Flag), `RecentLinesTest`, `ConfigMigrationTest` (Schritt 4→5, UTF-8-Bytes, alle Ketten), `PluginConfigTest` (Kernprompt-Golden) und `tools/e2e/run_e2e.py`. Offen sind die Punkte mit echtem Client und echtem Key.
+
+- [ ] Im Chat sieht die Zeile von Claude wie die eines Spielers mit LuckPerms-Rang aus: "[ᴀɪ]" rot und fett (kleine Großbuchstaben A und I, nicht "AI" und nicht "?"), dann "Claude" und "»" grau ohne Fett, die Nachricht weiß. Neben der Zeile eines echten Spielers mit Rang (zum Beispiel LPC) vergleichen: gleiche Abstände, gleiche Farben.
+- [ ] Die Kapitälchen "ᴀɪ" kommen auch im Minecraft-Standardfont an (kein Kästchen, kein Fragezeichen). Wenn der Client sie nicht darstellt: Schriftart des Clients prüfen und Rückmeldung geben.
+- [ ] `config.yml` im Editor öffnen: "ᴀɪ" steht als Zeichen in der Datei (UTF-8), nicht als `ᴀ`. Nach `/claudechat reload` und nach einem Serverneustart sieht der Chat unverändert aus.
+- [ ] Update einer echten 0.4.0-Installation (Jar tauschen, Server starten): Im Log steht einmal "Upgraded config.yml from version 4 to 5", `config.yml.bak-v4` und `persona.md.bak-v4` liegen daneben, `config-version: 5`. Das Log nennt den alten Wert von `chat-format.public` in Anführungszeichen und die Sicherung. `chat-format.public` ist der neue Standard, die Flüsterformate sind unverändert.
+- [ ] Dabei: `persona.md` ist die neue Fassung (auch wenn die alte unverändert war), die alte steht in `persona.md.bak-v4`. Ein unveränderter `system-prompt` hat die neue Namenszeile ("Address players by name only when it makes sense."), ein geänderter bleibt, und das Log sagt, dass der neue Standard die Namenszeile geändert hat.
+- [ ] Zweiter Start danach: keine Migrationsmeldung, keine Datei ändert sich.
+- [ ] Claude spricht Spieler nur noch mit Namen an, wenn es Sinn ergibt (nicht in jeder Antwort).
+- [ ] Eine kurze Antwort ("jo", "ja klar") zweimal hintereinander kommt ohne zweite Anfrage durch (Log der Anfragen: keine `repeat`-Zeile). Ein Satz mit mindestens 3 Wörtern, den Claude wörtlich schon gesagt hat, löst weiter genau eine zweite Anfrage aus.
+- [ ] Antwortet die zweite Anfrage mit `<<skip>>` (schwer zu provozieren, im Zweifel im Mock-E2E geprüft), erscheint die erste Antwort im Chat und im Log steht `repeat`, dann `skip`.
+- [ ] Eine Antwort, die wegen eines vollen Chats verworfen wird (viele Spieler schreiben gleichzeitig), zählt nicht als gesagt: derselbe Satz kommt danach ohne zweite Anfrage durch.

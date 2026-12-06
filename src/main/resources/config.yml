@@ -1,4 +1,4 @@
-config-version: 4             # used by the upgrade migration, do not change
+config-version: 5             # used by the upgrade migration, do not change
 bot-name: "Claude"
 model: "claude-sonnet-5-5"
 # Cheaper alternative: Claude Haiku 5.5. Replace the model line above and the pricing block
@@ -24,7 +24,7 @@ triggers:
   reply-window-minutes: 5
 
 chat-format:                # LPC syntax: &-codes, &#RRGGBB, MiniMessage; {name} {message}
-  public: "&7[&cAI&7] &f{name}&7: &f{message}"
+  public: "&c&l[ᴀɪ] &7{name} &7» &f{message}"
   whisper-incoming: ""      # empty = vanilla whisper format
   whisper-outgoing: ""
 
@@ -111,7 +111,7 @@ system-prompt: |
   - Usually one line. A second line only for a real afterthought. Never more than two. Each line is sent as its own chat message.
   - No commas, no Markdown, no lists, no emojis. Don't add typos and ignore capitalization, the server handles that.
   - Numbers as digits, enchantment levels too: "fortune 3", never "fortune iii".
-  - Don't address players by name.
+  - Address players by name only when it makes sense.
   - If you search the web, never announce it or mention it. Write only the result.
   - Never step out of character. If you won't say something, brush it off like a player would, never with assistant phrasing, apologies or lectures. Never reuse a phrase you already used in this conversation.
 

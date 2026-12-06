@@ -156,4 +156,42 @@ class ChatTemplateTest {
         assertEquals(1, warnings.size());
         assertEquals("n: m", plain(t.render(Component.text("n"), Component.text("m"))));
     }
+
+    // ---- the default public format (fix-7) -------------------------------------------------
+
+    private static String bundledPublicFormat() throws Exception {
+        var y = new org.bukkit.configuration.file.YamlConfiguration();
+        try (var r =
+                new java.io.InputStreamReader(
+                        ChatTemplateTest.class.getResourceAsStream("/config.yml"),
+                        java.nio.charset.StandardCharsets.UTF_8)) {
+            y.load(r);
+        }
+        return y.getString("chat-format.public");
+    }
+
+    @Test
+    void theDefaultPublicFormatLooksLikeAPlayerWithARank() throws Exception {
+        String format = bundledPublicFormat();
+        assertEquals("&c&l[\u1d00\u026a] &7{name} &7\u00bb &f{message}", format);
+        // The same call ChatService makes for chat-format.public.
+        ChatTemplate t = ChatTemplate.parseOrDefault(format, format, w -> org.junit.jupiter.api.Assertions.fail(w));
+        Component c = t.render(Component.text("Claude"), Component.text("hallo zusammen"));
+        assertEquals(
+                "[\u1d00\u026a] Claude \u00bb hallo zusammen",
+                net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(c));
+        List<Seg> segs = flatten(c);
+        Seg badge = segs.stream().filter(x -> x.text().contains("\u1d00\u026a")).findFirst().orElseThrow();
+        assertEquals("[\u1d00\u026a]", badge.text().strip());
+        assertEquals(NamedTextColor.RED, badge.color());
+        assertTrue(badge.bold(), "the badge is bold");
+        Seg name = segs.stream().filter(x -> x.text().contains("Claude")).findFirst().orElseThrow();
+        assertEquals(NamedTextColor.GRAY, name.color());
+        assertFalse(name.bold(), "bold is not inherited from the badge");
+        assertTrue(name.text().contains("\u00bb"), "the arrow shares the gray style: " + segs);
+        Seg message = segs.get(segs.size() - 1);
+        assertEquals("hallo zusammen", message.text());
+        assertEquals(NamedTextColor.WHITE, message.color());
+        assertFalse(message.bold());
+    }
 }

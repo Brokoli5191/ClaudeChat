@@ -25,6 +25,7 @@ import java.util.Locale;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
@@ -44,7 +45,7 @@ public final class ChatService {
 
     private static final String FALLBACK_REDIRECT = "frag {alias}";
 
-    private static final String DEFAULT_PUBLIC = "&7[&cAI&7] &f{name}&7: &f{message}";
+    static final String DEFAULT_PUBLIC = "&c&l[\u1d00\u026a] &7{name} &7\u00bb &f{message}";
 
     /** Everything derived from one PluginConfig snapshot. */
     private record Output(
@@ -671,6 +672,13 @@ public final class ChatService {
                 // Control tags go first, before anything else looks at the text (spec 3.2).
                 ControlTags.Parsed parsed = ControlTags.parse(ok.text());
                 String text = parsed.text();
+                if (original != null && parsed.skip() && !ok.localRefusal()) {
+                    // The retry of the repetition guard chose <<skip>>: the first reply goes out
+                    // in every mode (spec 6.4). The retry was paid for and is logged as "skip".
+                    logRequest(request, decision.mode(), "skip", ok.usage(), cost);
+                    sendOriginal(request, original, cont, release);
+                    return;
+                }
                 if (cont && parsed.skip() && !ok.localRefusal()) {
                     // Nothing is sent and no pair is stored, but the call was paid for (spec 3.5).
                     logRequest(request, Mode.CONTINUE, "skip", ok.usage(), cost);
@@ -916,11 +924,15 @@ public final class ChatService {
             if (onDone != null) onDone.run();
             return;
         }
-        // Typing lines (droppable) may never be sent, they are not remembered.
-        if (!droppable) {
-            recent.record(request.playerId(), request.channel() == Channel.PUBLIC, lines);
-        }
         if (request.channel() == Channel.PRIVATE) echoWhisper(request, out);
+        // The repetition guard remembers a line when it is actually sent, in its form before the
+        // humanizer (spec 6.4). Typing lines (droppable) are never remembered.
+        final List<String> plain = lines;
+        final boolean isPublic = request.channel() == Channel.PUBLIC;
+        IntConsumer sent =
+                droppable
+                        ? null
+                        : i -> recent.record(request.playerId(), isPublic, List.of(plain.get(i)));
         lines =
                 lines.stream()
                         .map(fromModel ? out.humanizer()::humanize : out.humanizer()::humanizePool)
@@ -938,7 +950,7 @@ public final class ChatService {
         }
         dispatcher.submit(
                 new ReplyDispatcher.Reply(
-                        request.channel(), request.playerId(), lines, done, droppable));
+                        request.channel(), request.playerId(), lines, done, droppable, sent));
     }
 
     private void echoWhisper(ClaudeRequest request, Output out) {

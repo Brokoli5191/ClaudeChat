@@ -76,7 +76,7 @@ Echte Spieler schicken Antwort und Kommentar getrennt, also etwa „auf höhe 15
 - `OutputSplitter` (nur für Modellausgabe):
   - nach `\n` splitten, trimmen
   - **` / ` ist ein Zeilenumbruch (fix-6):** Ein Schrägstrich mit Leerraum (horizontal, ein oder mehr Zeichen) auf beiden Seiten teilt die Zeile wie ein `\n`. „1/2“, „und/oder“ und „a /b“ bleiben unverändert. Leere Teile entfallen, auf jeden Teil wirken die Präfix-Entfernung und die Teilung bei `claude:` unten, `max-lines` gilt danach wie bisher. Nur für Modellausgabe, die `|`-Teile der Pools bleiben wie sie sind. Anlass: „…falsch gesagt / dann geht das mit dem Block…“ stand als eine Zeile im Chat.
-  - **Sprecher-Präfixe entfernen:** Am Anfang jeder Zeile werden wiederholt, ohne Beachtung der Groß- und Kleinschreibung, so lange Präfixe abgeschnitten, bis keiner mehr da ist: `claude:`, `<claude>`, `[ai] claude:`, `du:`, `antwort:`, `→`, `-` (nur als Listenzeichen, also gefolgt von Leerraum, damit „-200 64 -300“ bleibt) und Anführungszeichen, die die ganze Zeile umschließen (`"…"`, `„…“`, `“…”`, `»…«`, `'…'`). Nach jedem Schritt wird getrimmt. Eine Zeile, die danach leer ist, wird verworfen. („[AI] Claude:“ ist unser Chatformat, „claude:“ davor kommt vom Modell und wird so nicht doppelt angezeigt.)
+  - **Sprecher-Präfixe entfernen:** Am Anfang jeder Zeile werden wiederholt, ohne Beachtung der Groß- und Kleinschreibung, so lange Präfixe abgeschnitten, bis keiner mehr da ist: `claude:`, `<claude>`, `[ai] claude:`, `du:`, `antwort:`, `→`, `-` (nur als Listenzeichen, also gefolgt von Leerraum, damit „-200 64 -300“ bleibt) und Anführungszeichen, die die ganze Zeile umschließen (`"…"`, `„…“`, `“…”`, `»…«`, `'…'`). Nach jedem Schritt wird getrimmt. Eine Zeile, die danach leer ist, wird verworfen. („[ᴀɪ] Claude »“ ist unser Chatformat, „claude:“ davor kommt vom Modell und wird so nicht doppelt angezeigt.)
   - **Präfix mitten in der Zeile:** Eine Zeile wird zusätzlich an jedem `claude:` mitten in der Zeile geteilt und das `claude:` entfernt (ohne Beachtung der Groß- und Kleinschreibung, nur wenn davor kein Buchstabe, keine Ziffer und kein `_` steht). Leere Teile entfallen, auf jeden Teil wirkt die Präfix-Entfernung von oben. Das passiert vor `max-lines`. Es fängt Antworten ab, deren Textblöcke ohne Trenner zusammenkamen („…neueste ist.claude: java 26.3…“).
   - **Beistriche:** Eine Zeile mit `, ` wird dort in mehrere Zeilen geteilt, solange die Gesamtzahl `max-lines` nicht übersteigt. Übrige Beistriche werden entfernt, außer zwischen zwei Ziffern (Dezimalzahlen).
   - höchstens `max-lines` (2) Zeilen, der Rest wird verworfen
@@ -95,7 +95,7 @@ Echte Spieler schicken Antwort und Kommentar getrennt, also etwa „auf höhe 15
   - Hex-Farben als `&#RRGGBB`
   - zusätzlich MiniMessage-Tags (`<red>`, `<#ff0000>`, `<gradient:…>`), falls jemand das lieber mag
   - Platzhalter `{name}` und `{message}`
-- `chat-format.public`, Default `&7[&cAI&7] &f{name}&7: &f{message}`. Nur „AI“ ist rot, Klammern und Doppelpunkt sind grau.
+- `chat-format.public`, Default `&c&l[ᴀɪ] &7{name} &7» &f{message}` (fix-7). „[ᴀɪ]“ ist rot und fett (`&c&l`), danach sind Name und „»“ grau (`&7`, ohne Fett, weil jeder Farbcode die Formatierung zurücksetzt) und die Nachricht weiß. So sieht Claude aus wie ein Spieler mit LuckPerms-Rang. „ᴀɪ“ besteht aus den Kapitälchen U+1D00 und U+026A, „»“ ist U+00BB. Die `config.yml` wird immer als UTF-8 gelesen und geschrieben (Bukkits `FileConfiguration.load(File)`/`save(File)` und `JavaPlugin.reloadConfig`, `saveResource` kopiert Bytes, SnakeYAML schreibt die Zeichen wörtlich und nicht als `\u`-Escape); unser eigener Code (`ConfigMigration`, `PluginState`) gibt den Zeichensatz explizit an.
 - `chat-format.whisper-incoming` und `chat-format.whisper-outgoing`, Platzhalter `{name}` und `{message}`. Leer (Default) heißt Vanilla-Flüsterformat über translatable Components (1.2).
 - Umsetzung `ChatTemplate`:
   1. Legacy-Codes und `&#RRGGBB` mit einem eigenen Konverter in MiniMessage-Tags übersetzen. Wie bei Legacy setzt ein Farbcode die Formatierung zurück. `&&` steht für ein literales `&`.
@@ -266,7 +266,7 @@ Output:
 - Usually one line. A second line only for a real afterthought. Never more than two. Each line is sent as its own chat message.
 - No commas, no Markdown, no lists, no emojis. Don't add typos and ignore capitalization, the server handles that.
 - Numbers as digits, enchantment levels too: "fortune 3", never "fortune iii".
-- Don't address players by name.
+- Address players by name only when it makes sense.
 - If you search the web, never announce it or mention it. Write only the result.
 - Never step out of character. If you won't say something, brush it off like a player would, never with assistant phrasing, apologies or lectures. Never reuse a phrase you already used in this conversation.
 
@@ -358,15 +358,15 @@ Das Modell wiederholt sich gern („na des sag i nd“ auf alles). Deshalb merkt
 - pro Spieler die letzten 8 Zeilen, die Claude an ihn gesendet hat (öffentliche und private Antworten, Modell- und Poolzeilen), und
 - die letzten 8 Zeilen, die Claude im öffentlichen Chat an irgendwen gesendet hat.
 
-Gespeichert wird normalisiert (kleingeschrieben, Satzzeichen entfernt, Leerraum zusammengezogen und getrimmt: „Höhe 15, im Nether!“ ergibt „höhe 15 im nether“) und bei Modellantworten in der Fassung vor dem Humanizer, also nach `OutputSplitter` und `max-lines`. „Tippt noch“-Zeilen werden nicht gemerkt (sie können verworfen werden). Pro Spieler wird bei Quit und `/claudechat reset` gelöscht (die öffentlichen 8 bleiben). Nichts davon wird gespeichert, ein Neustart beginnt leer.
+Eine Zeile wird erst gemerkt, wenn sie **tatsächlich gesendet** wurde (der `ReplyDispatcher` meldet jede gesendete Zeile, öffentlich und privat, Modell- und Poolzeilen). Zeilen, die vorher verworfen werden (Shutdown, volle Warteschlange, Spieler bei einem Whisper offline), werden nicht gemerkt. Gespeichert wird normalisiert (kleingeschrieben, Satzzeichen entfernt, Leerraum zusammengezogen und getrimmt: „Höhe 15, im Nether!“ ergibt „höhe 15 im nether“) und bei Modellantworten in der Fassung vor dem Humanizer, also nach `OutputSplitter` und `max-lines`. „Tippt noch“-Zeilen werden nicht gemerkt (sie können verworfen werden). Pro Spieler wird bei Quit und `/claudechat reset` gelöscht (die öffentlichen 8 bleiben). Nichts davon wird gespeichert, ein Neustart beginnt leer.
 
-Ablauf: Entspricht **irgendeine** Zeile einer Modellantwort (nach Normalisieren, nach `OutputSplitter` samt `max-lines`, vor dem Humanizer) einer der gemerkten Zeilen, wird der Request **einmal** wiederholt, mit der Zeile aus 5.2 als letzter Zeile des User-Turns. Zeilen, die normalisiert leer sind, treffen nie. Eine zweite Wiederholung wird trotzdem gesendet.
+Ablauf: Entspricht **irgendeine** Zeile einer Modellantwort (nach Normalisieren, nach `OutputSplitter` samt `max-lines`, vor dem Humanizer) einer der gemerkten Zeilen, wird der Request **einmal** wiederholt, mit der Zeile aus 5.2 als letzter Zeile des User-Turns. Zeilen mit **höchstens 2 Wörtern** (nach dem Normalisieren gezählt) treffen nie: „jo“ oder „ja klar“ löst keinen Retry aus, nur eine Zeile mit 3 oder mehr Wörtern, die einer gemerkten entspricht, tut es (fix-7). Zeilen, die normalisiert leer sind, treffen ebenfalls nie. Eine zweite Wiederholung wird trotzdem gesendet.
 
 - Gilt für jede Modellantwort (`ANSWER`, `DERAIL`, `CONTINUE`, privat), nicht für `<<skip>>`-Ergebnisse, nicht für Rollenbrüche und nicht für lokale Poolantworten (die rufen die API nicht auf).
 - Der zweite Request läuft im selben In-flight-Platz: kein zweiter Parallelitäts-Platz, kein Cooldown, keine Tippzeile, kein zusätzlicher Zug gegen `max-turns`.
-- Nutzung und Kosten beider Requests werden erfasst. Das Request-Log bekommt den ersten mit Ergebnis `repeat`, den zweiten mit seinem normalen Ergebnis.
-- Ist die Wiederholung ein `<<skip>>`: in `CONTINUE` ein normaler Skip (nichts gesendet), sonst gilt `skip_outside_continue`. Scheitert sie (API-Fehler, leer, Refusal), wird die ursprüngliche Antwort gesendet, ohne Fehlermeldung.
-- Im Verlauf (6.1) steht der ursprüngliche User-Text ohne die `[note]`-Zeile und die tatsächlich gesendete Antwort. Laune und Flag werden nur für die tatsächlich gesendete Antwort behandelt.
+- Nutzung und Kosten beider Requests werden erfasst. Das Request-Log bekommt den ersten mit Ergebnis `repeat`, den zweiten mit seinem normalen Ergebnis (bei `<<skip>>` siehe unten).
+- Ist die Wiederholung ein `<<skip>>`, wird in jedem Modus die ursprüngliche Antwort gesendet (fix-7, ersetzt die fix-6-Regel). Das Request-Log bekommt für die Wiederholung das Ergebnis `skip` (Kosten erfasst, es zählt weder als Skip in den Diagnosewerten noch als Fehler). Scheitert sie (API-Fehler, leer, Refusal), wird die ursprüngliche Antwort gesendet, ohne Fehlermeldung.
+- Im Verlauf (6.1) steht der ursprüngliche User-Text ohne die `[note]`-Zeile und die tatsächlich gesendete Antwort. Laune und Flag werden nur für die tatsächlich gesendete Antwort behandelt: Ein offenes REFUSE/REDIRECT-Flag wird in `CONTINUE` verbraucht, sobald eine Antwort gesendet wird, sei es die der Wiederholung oder (nach `<<skip>>`, Fehler, leer oder Refusal der Wiederholung) die ursprüngliche.
 
 ---
 
@@ -470,7 +470,7 @@ Brigadier über `getLifecycleManager()` und `LifecycleEvents.COMMANDS`, mit Tab-
 ## 11. config.yml (Defaults)
 
 ```yaml
-config-version: 4             # used by the upgrade migration, do not change
+config-version: 5             # used by the upgrade migration, do not change
 bot-name: "Claude"
 model: "claude-sonnet-5-5"
 # Cheaper alternative: Claude Haiku 5.5. Replace the model line above and the pricing block
@@ -496,7 +496,7 @@ triggers:
   reply-window-minutes: 5
 
 chat-format:                # LPC syntax: &-codes, &#RRGGBB, MiniMessage; {name} {message}
-  public: "&7[&cAI&7] &f{name}&7: &f{message}"
+  public: "&c&l[ᴀɪ] &7{name} &7» &f{message}"
   whisper-incoming: ""      # empty = vanilla whisper format
   whisper-outgoing: ""
 
@@ -588,7 +588,7 @@ messages:
 
 `saveResource` überschreibt nie, ein Server, der von 0.1.x aktualisiert, würde sonst mit den alten Defaults weiterlaufen (alter Systemprompt ohne `CONTINUE`/`<<skip>>`, alte Chancen, alte Persona). Deshalb gibt es die Migration `ConfigMigration`, die im gemeinsamen Ladepfad (`PluginState.load`) läuft, also beim Start und bei `/claudechat reload` (dort abseits des Main-Threads), und idempotent ist.
 
-- Die `config.yml` trägt den Schlüssel `config-version` (aktuell `4`). Fehlt er, gilt die Datei als Version 1. Die Migration läuft Schritt für Schritt (1→2, 2→3, 3→4, später 4→5 usw., jeder Schritt eine eigene kleine Einheit, eine Version-1-Config geht in einem Ladevorgang durch alle, jeder Schritt mit eigener Sicherung) bis zur aktuellen Version. Das Ziel jedes Schritts ist der Default seiner Version (`migration/vN/`), nur der letzte Schritt zielt auf den mitgelieferten Default. Eine fehlende, kaputte oder neuere Datei wird nicht angefasst.
+- Die `config.yml` trägt den Schlüssel `config-version` (aktuell `5`). Fehlt er, gilt die Datei als Version 1. Die Migration läuft Schritt für Schritt (1→2, 2→3, 3→4, später 4→5 usw., jeder Schritt eine eigene kleine Einheit, eine Version-1-Config geht in einem Ladevorgang durch alle, jeder Schritt mit eigener Sicherung) bis zur aktuellen Version. Das Ziel jedes Schritts ist der Default seiner Version (`migration/vN/`), nur der letzte Schritt zielt auf den mitgelieferten Default. Eine fehlende, kaputte oder neuere Datei wird nicht angefasst.
 - **Schritt 1→2, `config.yml`:** Zuerst Sicherung als `config.yml.bak-v1` (eine vorhandene Sicherung wird nie überschrieben). Dann wird die neue Default-Datei (mit Kommentaren) als Grundlage genommen und jeder Wert des Nutzers darübergelegt, der vom Default von 0.1.3 abweicht und in Version 2 noch existiert. Werte, die dem alten Default entsprechen, bekommen den neuen Default (der Systemprompt wird als geparster String verglichen, Listen als Ganzes). Entfernte Schlüssel (`mood.force-yield-after`, `mood.sulk-timeout-minutes`) entfallen, neue (`conversation.*`, `config-version`) kommen dazu, unbekannte Zusatzschlüssel des Nutzers bleiben. Die Defaults von 0.1.3 liegen als Ressource unter `migration/v1/`. Zielstand dieses Schritts ist der Default von 0.2.x (`migration/v2/`), nicht der aktuelle.
 - **Schritt 1→2, Textdateien** (`persona.md`, `knowledge.md`, `refusals.txt`, `redirects.txt`), jeweils im Vergleich mit dem Default von 0.1.3:
   - Ist die Datei byteidentisch mit dem alten Default und der neue Default ist anders: sie wird durch den neuen Default ersetzt.
@@ -596,12 +596,18 @@ messages:
   - Ist der neue Default gleich dem alten (`refusals.txt`, `redirects.txt`, `knowledge.md`), oder ist die Datei schon der neue Default: keine Änderung.
   - Eine fehlende Datei legt wie immer das Kopieren der Ressourcen an.
 - **Schritt 2→3** (0.3.0) arbeitet nach demselben Muster: Sicherung `config.yml.bak-v2`, Vergleich mit dem Default von 0.2.x (`migration/v2/`, Kopie aus Release 0.2.1, 0.2.0 ist identisch) als altem Stand und dem Default von 0.3.0 (`migration/v3/`, Kopie aus Release 0.3.0) als Ziel. In der Praxis ändert sich nur `system-prompt` (neuer Kernprompt aus 5.1): Ist er noch der v2-Default, bekommt er den v3-Text, ein eigener Prompt bleibt. Eigene Werte bleiben, `config-version` wird 3. Die Textdateien werden nur ersetzt, wenn sie byteidentisch mit dem v2-Default sind (`persona.md`), sonst bleiben sie mit einer WARNUNG. Eine eigene Textdatei warnt auch bei einer Version-1-Config nur einmal.
-- **Schritt 3→4** (0.4.0): Sicherung `config.yml.bak-v3`, alter Stand ist der Default von 0.3.0 (`migration/v3/`), neuer Stand der mitgelieferte Default. Das Übliche (neue Schlüssel wie `humanize.strip-trailing-lol-chance` kommen über den neuen Default, eigene Werte wie `chat-format.public` bleiben, der auskommentierte Haiku-Block aus dem neuen Default bleibt erhalten) plus diese Regeln:
+- **Schritt 3→4** (0.4.0): Sicherung `config.yml.bak-v3`, alter Stand ist der Default von 0.3.0 (`migration/v3/`), neuer Stand der Default von 0.4.0 (`migration/v4/`, Kopie aus Release 0.4.0). Das Übliche (neue Schlüssel wie `humanize.strip-trailing-lol-chance` kommen über den neuen Default, eigene Werte wie `chat-format.public` bleiben, der auskommentierte Haiku-Block aus dem neuen Default bleibt erhalten) plus diese Regeln:
   - **`model` und `pricing.*` gemeinsam:** Entspricht `model` noch `claude-haiku-5-5` **und** sind alle fünf Preise noch die Haiku-Defaults von 0.3.0 (0.10, 0.50, 0.01, 0.125, 10.0, numerisch verglichen), bekommen beide die Sonnet-5.5-Defaults. Sonst bleiben `model` und alle Preise genau so, wie der Nutzer sie hat (nie ein Modell mit fremden Preisen), und das Log sagt es.
   - **`system-prompt` wird immer ersetzt**, auch wenn der Nutzer ihn geändert hat (ausdrücklicher Wunsch). Die alte Fassung steht in `config.yml.bak-v3`. Das Log nennt es: „system-prompt was customized, replaced, old version in config.yml.bak-v3“.
   - **`persona.md` wird immer ersetzt.** Eine geänderte Datei wird vorher als `persona.md.bak-v3` gesichert (ist der Name belegt, `persona.md.bak-v3.2` usw.), das Log sagt „persona.md was customized, replaced, old version in persona.md.bak-v3“. Eine unveränderte wird ohne Sicherung ersetzt. Eine Warnung „Eigene Version behalten“ aus einem früheren Schritt derselben Migration entfällt dann.
   - **`knowledge.md`:** Ist die Datei byteidentisch mit dem Default von 0.3.0 (leer), wird sie durch den neuen Default ersetzt. Sonst wird der neue Default-Block ans Ende angehängt (durch eine Leerzeile getrennt, die Datei endet mit einem Zeilenumbruch), es sei denn, die Datei enthält schon eine Zeile `## Neuere Versionen` (genau diese Zeile, getrimmt): dann bleibt sie unberührt. Ist der mitgelieferte Default selbst leer, ändert sich nichts. Das Log sagt, was passiert ist.
   - `refusals.txt` und `redirects.txt` sind in v3 und v4 gleich, hier ist nichts zu tun.
+- **Schritt 4→5** (0.4.1): Sicherung `config.yml.bak-v4`, alter Stand ist der Default von 0.4.0 (`migration/v4/`), neuer Stand der mitgelieferte Default. Das Übliche plus diese Regeln:
+  - **`persona.md` wird immer ersetzt** (die neue, zusammengeführte Fassung), auch wenn sie noch der unveränderte v4-Default war. Die alte Datei wird vorher als `persona.md.bak-v4` gesichert (belegt: `persona.md.bak-v4.2` usw.), das Log nennt die Sicherung. Ist sie schon der neue Default, passiert nichts.
+  - **`chat-format.public` wird immer durch den neuen Default ersetzt**, auch wenn der Nutzer es geändert hat. Der alte Wert steht in `config.yml.bak-v4` und im Log: `chat-format.public replaced with the new default, old value: '...' (also in config.yml.bak-v4)`. Die Flüsterformate bleiben wie der Nutzer sie hat.
+  - **`system-prompt`:** Ist er noch der v4-Default, wird der ganze Prompt der v5-Default (neu ist nur die Namenszeile „Address players by name only when it makes sense.“). Ein eigener Prompt bleibt, im Log steht ein kurzer Hinweis, dass der neue Default die Namenszeile geändert hat und der eigene Prompt behalten wurde.
+  - `knowledge.md`, `refusals.txt`, `redirects.txt` sind in v4 und v5 gleich: nichts zu tun.
+  - Die `config.yml` wird als UTF-8 gelesen und geschrieben, „ᴀɪ“ bleibt wörtlich in der Datei.
 - Nach einer Migration steht eine kurze Zusammenfassung im Log: Schlüssel mit neuem Default, entfernte, hinzugefügte, behaltene eigene Werte und je Textdatei ersetzt, mit Warnung behalten oder unverändert. Läuft keine Migration, wird nichts zusätzlich geloggt.
 
 Ab 100.000 Token Prompt-Länge gelten bei Haiku 5.5 die fünffachen Preise. Unsere Prompts liegen weit darunter. Schätzt der `PromptBuilder` (Zeichen ÷ 3) einen Prompt trotzdem auf über 50.000 Token, wird der älteste Verlauf gekürzt, bis er darunter liegt.

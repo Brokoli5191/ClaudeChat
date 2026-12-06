@@ -37,7 +37,7 @@ LPC formatiert nur Nachrichten echter Spieler, Claudes Zeilen baut das Plugin de
 - MiniMessage-Tags wie `<red>` oder `<gradient:...>`
 - Platzhalter `{name}` und `{message}`
 
-Default: `&7[&cAI&7] &f{name}&7: &f{message}`. Mit `chat-format.whisper-incoming` und `chat-format.whisper-outgoing` lässt sich auch das Flüsterformat ändern. Leer heißt Vanilla. Nach der Änderung `/claudechat reload`.
+Default: `&c&l[ᴀɪ] &7{name} &7» &f{message}` ("ᴀɪ" sind die Kapitälchen U+1D00 und U+026A, die Datei ist UTF-8). Mit `chat-format.whisper-incoming` und `chat-format.whisper-outgoing` lässt sich auch das Flüsterformat ändern. Leer heißt Vanilla. Nach der Änderung `/claudechat reload`.
 
 ## Optional: Serverwissen in `knowledge.md`
 
@@ -51,6 +51,7 @@ Beim ersten Start mit der neuen Version aktualisiert das Plugin die Dateien in `
 
 - `config.yml` bekommt die neuen Standardwerte (neuer Systemprompt, weniger Tippfehler, Gesprächsfenster und so weiter). Was du selbst geändert hast, zum Beispiel das Chatformat, bleibt. Die alte Datei liegt vorher als Sicherung daneben (`config.yml.bak-v1` bzw. `config.yml.bak-v2`). Seit 0.3.0 bekommt auch der Systemprompt den neuen Standardtext, wenn du ihn nicht geändert hast. Entfernte Schlüssel fallen weg.
 - `persona.md` wird durch die neue ersetzt, wenn du sie nie geändert hast. Hast du sie angepasst, bleibt deine Fassung und im Log steht eine Warnung. Die neue Standard-Persona liegt dann nur im Jar, du kannst sie dir von dort holen.
+- Seit 0.4.1 (Stufe 4 auf 5) wird `persona.md` immer durch die neue Fassung ersetzt, die alte liegt als `persona.md.bak-v4` daneben. `chat-format.public` bekommt immer den neuen Standard (`&c&l[ᴀɪ] &7{name} &7» &f{message}`), dein alter Wert steht in `config.yml.bak-v4` und im Log. Ein eigener Systemprompt bleibt.
 - Im Log steht einmal eine kurze Zusammenfassung, was passiert ist. Bei jedem weiteren Start oder `/claudechat reload` passiert nichts mehr.
 
 ## Befehle
@@ -74,13 +75,13 @@ Beim ersten Start mit der neuen Version aktualisiert das Plugin die Dateien in `
 Pro Tag sind standardmäßig 3 USD erlaubt (`limits.daily-budget-usd`, Reset um Mitternacht in `Europe/Vienna`). Ist das Budget aufgebraucht, antwortet Claude nicht mehr, und online-Admins bekommen einmal eine Meldung. Die Preise stehen in `config.yml` unter `pricing:`. Fehlt dort einer, sperrt das Plugin alle Anfragen.
 
 Standardmodell ist `claude-sonnet-5-5` (2 USD Eingabe und 10 USD Ausgabe pro Million Token, Preise in `pricing:`). Eine günstigere Alternative ist `claude-haiku-5-5` (0,10 und 0,50 USD): In der `config.yml` steht direkt unter `model:` ein auskommentierter Block mit Modell und Preisen, der zum Aktivieren die `model:`-Zeile und den `pricing:`-Block ersetzt. Das Plugin schaltet Thinking aus (`between_tools` bei Sonnet 5.5, `disabled` bei allen anderen Modellen), `effort` bleibt `low`.
-Hat eine Antwort einen früheren Satz wörtlich wiederholt, fragt das Plugin einmal erneut an. Das kostet dann eine zweite Anfrage.
+Hat eine Antwort einen früheren Satz mit mindestens 3 Wörtern wörtlich wiederholt, fragt das Plugin einmal erneut an. Das kostet dann eine zweite Anfrage. Antwortet die zweite mit `<<skip>>` oder scheitert, geht die erste Antwort raus. Kurze Zeilen wie "jo" lösen nie eine zweite Anfrage aus.
 
 Die Websuche kostet extra (10 USD pro 1000 Suchen) und lässt sich mit `web-search.enabled: false` abschalten.
 
 ## Daten
 
-Der private Verlauf (letzte 10 Paare pro Spieler), die Sperrliste und das Request-Log liegen in `plugins/ClaudeChat/history.db` (SQLite). Das Request-Log enthält pro Anfrage Zeit, Spieler, Kanal, Modus, Text, Token, Kosten und das Ergebnis (`outcome`: `ok`, `local`, `api_refusal`, `role_break`, `repeat` (die Antwort wiederholte eine frühere, es folgte eine zweite Anfrage) oder `error_<Art>`). Es wird nach 30 Tagen gekürzt. Spielernachrichten gehen unverändert an die API.
+Der private Verlauf (letzte 10 Paare pro Spieler), die Sperrliste und das Request-Log liegen in `plugins/ClaudeChat/history.db` (SQLite). Das Request-Log enthält pro Anfrage Zeit, Spieler, Kanal, Modus, Text, Token, Kosten und das Ergebnis (`outcome`: `ok`, `local`, `api_refusal`, `role_break`, `repeat` (die Antwort wiederholte eine frühere, es folgte eine zweite Anfrage, deren Ergebnis eine eigene Zeile bekommt, bei `<<skip>>` ist es `skip`) oder `error_<Art>`). Es wird nach 30 Tagen gekürzt. Spielernachrichten gehen unverändert an die API.
 
 ## Bauen
 

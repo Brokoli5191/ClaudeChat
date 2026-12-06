@@ -26,7 +26,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 public final class ConfigMigration {
 
     /** The config-version of the bundled config.yml. */
-    public static final int CURRENT = 4;
+    public static final int CURRENT = 5;
 
     /** What a run did: info lines (the summary) and warnings. Both empty when nothing ran. */
     public record Result(List<String> infos, List<String> warnings) {
@@ -43,7 +43,11 @@ public final class ConfigMigration {
 
     /** Index {@code i} migrates from version {@code i + 1}. */
     private static final List<Step> STEPS =
-            List.of(ConfigMigration::v1ToV2, ConfigMigration::v2ToV3, ConfigMigration::v3ToV4);
+            List.of(
+                    ConfigMigration::v1ToV2,
+                    ConfigMigration::v2ToV3,
+                    ConfigMigration::v3ToV4,
+                    ConfigMigration::v4ToV5);
 
     private static final List<String> TEXT_FILES =
             List.of("persona.md", "knowledge.md", "refusals.txt", "redirects.txt");
@@ -74,9 +78,14 @@ public final class ConfigMigration {
             throw new IllegalStateException("config migration failed: " + e, e);
         }
         // A customised text file is met by every step that changed its default: warn once. The
-        // step to version 4 replaces persona.md in any case (old version backed up), so an
+        // steps to versions 4 and 5 replace persona.md in any case (old version backed up), so an
         // earlier "your own version was kept" warning about it would be wrong by then.
-        boolean replacedPersona = infos.stream().anyMatch(i -> i.startsWith("persona.md was customized"));
+        boolean replacedPersona =
+                infos.stream()
+                        .anyMatch(
+                                i ->
+                                        i.startsWith("persona.md was customized")
+                                                || i.startsWith("persona.md replaced"));
         return new Result(
                 infos,
                 warnings.stream()
@@ -89,7 +98,7 @@ public final class ConfigMigration {
     private static int versionOf(Path file) throws IOException {
         YamlConfiguration y = new YamlConfiguration();
         try {
-            y.load(file.toFile());
+            y.loadFromString(Files.readString(file, StandardCharsets.UTF_8));
         } catch (org.bukkit.configuration.InvalidConfigurationException e) {
             return 0; // the normal load reports it
         }
@@ -113,10 +122,18 @@ public final class ConfigMigration {
 
     // ---- step 3 to 4 ----------------------------------------------------------------------
 
-    /** The target is the bundled default (empty prefix), with the 0.4.0 rules (see {@link #V4}). */
+    /** The target is the 0.4.0 default (migration/v4), with the 0.4.0 rules (see {@link #V4}). */
     private static Result v3ToV4(Path dir, Function<String, InputStream> resources)
             throws IOException {
-        return upgrade(dir, resources, 3, "migration/v3/", "", V4);
+        return upgrade(dir, resources, 3, "migration/v3/", "migration/v4/", V4);
+    }
+
+    // ---- step 4 to 5 ----------------------------------------------------------------------
+
+    /** The target is the bundled default (empty prefix), with the 0.4.1 rules (see {@link #V5}). */
+    private static Result v4ToV5(Path dir, Function<String, InputStream> resources)
+            throws IOException {
+        return upgrade(dir, resources, 4, "migration/v4/", "", V5);
     }
 
     /** Heading of the knowledge.md block that 0.4.0 adds. */
@@ -211,6 +228,62 @@ public final class ConfigMigration {
         }
     }
 
+    private static final Rules V5 = new Rules(ConfigMigration::v5Config, ConfigMigration::v5Text);
+
+    /** The key whose value 0.4.1 always replaces. */
+    private static final String CHAT_FORMAT_PUBLIC = "chat-format.public";
+
+    /**
+     * 0.4.1: chat-format.public is always replaced by the new default (the old value is in the
+     * step backup and in the log; the whisper formats stay). The generic overlay already moves a
+     * system prompt that still equals the v4 default to the v5 default, so only the note for a
+     * customised prompt is added here.
+     */
+    private static void v5Config(Ctx c) {
+        String key = CHAT_FORMAT_PUBLIC;
+        if (c.user().contains(key)) {
+            Object old = c.user().get(key);
+            Object now = c.newDef().get(key);
+            c.out().set(key, now);
+            c.kept().remove(key);
+            c.reset().remove(key);
+            if (!Objects.equals(old, now)) {
+                c.reset().add(key);
+                c.notes()
+                        .add(
+                                key
+                                        + " replaced with the new default, old value: '"
+                                        + old
+                                        + "' (also in "
+                                        + c.backupName()
+                                        + ")");
+            }
+        }
+        String prompt = c.user().getString("system-prompt");
+        if (prompt != null
+                && !prompt.equals(c.oldDef().getString("system-prompt"))
+                && !prompt.equals(c.newDef().getString("system-prompt"))) {
+            c.notes()
+                    .add(
+                            "The new system-prompt default changed the line about addressing players"
+                                    + " by name (\"Address players by name only when it makes sense.\"),"
+                                    + " your customized system-prompt was kept.");
+        }
+    }
+
+    /** persona.md is always replaced (backup first), also when it was the unchanged v4 default. */
+    private static boolean v5Text(
+            Path dir, String name, byte[] mine, byte[] old, byte[] now, List<String> infos)
+            throws IOException {
+        if (!name.equals("persona.md") || Arrays.equals(mine, now)) return false;
+        Path bak = dir.resolve("persona.md.bak-v4");
+        for (int i = 2; Files.exists(bak); i++) bak = dir.resolve("persona.md.bak-v4." + i);
+        Files.write(bak, mine);
+        Files.write(dir.resolve(name), now);
+        infos.add("persona.md replaced with the new default, old version in " + bak.getFileName());
+        return true;
+    }
+
     /** Numbers compare by value (0.10 equals 0.1), everything else with equals. */
     private static boolean sameValue(Object a, Object b) {
         if (a instanceof Number x && b instanceof Number y) {
@@ -282,7 +355,7 @@ public final class ConfigMigration {
         Path backup = dir.resolve("config.yml.bak-v" + from);
         if (!Files.exists(backup)) Files.copy(file, backup);
 
-        YamlConfiguration user = YamlConfiguration.loadConfiguration(file.toFile());
+        YamlConfiguration user = readUser(file);
         YamlConfiguration oldDef = yaml(resources, oldPrefix + "config.yml");
         YamlConfiguration newDef = yaml(resources, newPrefix + "config.yml");
         // Start from the new default so its comments and layout stay, then overlay.
@@ -371,6 +444,17 @@ public final class ConfigMigration {
         }
         if (!unchanged.isEmpty()) infos.add("Unchanged: " + String.join(", ", unchanged));
         return new Result(infos, warnings);
+    }
+
+    /** The user's config.yml, read as UTF-8 explicitly. Like the Bukkit loader, a broken file is empty. */
+    private static YamlConfiguration readUser(Path file) throws IOException {
+        YamlConfiguration y = new YamlConfiguration();
+        try {
+            y.loadFromString(Files.readString(file, StandardCharsets.UTF_8));
+        } catch (org.bukkit.configuration.InvalidConfigurationException e) {
+            return new YamlConfiguration();
+        }
+        return y;
     }
 
     private static String list(List<String> keys) {
