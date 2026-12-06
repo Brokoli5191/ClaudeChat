@@ -38,3 +38,13 @@ Orchestrator decisions: "-" prefix only as list marker (coordinates), pool lines
 - [x] Release v0.2.0 with ClaudeChat-0.2.0.jar (run 47636792536 green on first attempt, sha256 41e5b4c1…c132f280)
 - [x] Real upgrade 0.1.3 -> 0.2.0 on a Paper server: backup written, custom chat-format.public kept, new defaults and core prompt applied, persona.md replaced, second start changes nothing
 - [x] E2E with the released jar on a fresh Paper 26.3 server: 2x 74/74, no brokoli5191 stack frames
+
+## fix-4 (0.2.1)
+
+Scope: (1) <<skip>> outside CONTINUE: nothing sent, no pair, outcome skip_outside_continue, mood restored so REFUSE/REDIRECT flag stays, (2) PromptBuilder skips pairs with an empty part, MemoryService never stores one, one-time cleanup of empty pairs in history.db, (3) stale "plead attempt" comment in ChatService.
+
+- [ ] Implementation (phase-implementer)
+- [ ] Review (phase-reviewer)
+- [ ] version=0.2.1, push session branch and main
+- [ ] Release v0.2.1 with ClaudeChat-0.2.1.jar
+- [ ] E2E with the released jar on a fresh Paper 26.3 server
