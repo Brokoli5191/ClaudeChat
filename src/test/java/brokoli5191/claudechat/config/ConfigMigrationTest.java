@@ -56,7 +56,8 @@ class ConfigMigrationTest {
     void theShippedV1FilesAreTheReleaseDefaults() throws Exception {
         // The v1 text defaults of 0.1.3: refusals and redirects are unchanged since then.
         assertArrayEquals(bytes("refusals.txt"), bytes("migration/v1/refusals.txt"));
-        assertArrayEquals(bytes("redirects.txt"), bytes("migration/v1/redirects.txt"));
+        // redirects.txt changed after 0.3.0 (the hotline line was removed), so it differs now.
+        assertFalse(java.util.Arrays.equals(bytes("redirects.txt"), bytes("migration/v1/redirects.txt")));
         assertFalse(java.util.Arrays.equals(bytes("persona.md"), bytes("migration/v1/persona.md")));
         assertEquals(1, YamlConfiguration.loadConfiguration(
                 dir.resolve("config.yml").toFile()).getInt("config-version", 1));
@@ -389,7 +390,9 @@ class ConfigMigrationTest {
                 res("migration/v3/config.yml"), StandardCharsets.UTF_8)).getInt("config-version"));
         assertEquals(0, bytes("migration/v3/knowledge.md").length, "0.3.0 shipped an empty knowledge.md");
         assertArrayEquals(bytes("refusals.txt"), bytes("migration/v3/refusals.txt"));
-        assertArrayEquals(bytes("redirects.txt"), bytes("migration/v3/redirects.txt"));
+        assertFalse(java.util.Arrays.equals(bytes("redirects.txt"), bytes("migration/v3/redirects.txt")));
+        assertTrue(new String(bytes("migration/v3/redirects.txt"), StandardCharsets.UTF_8).contains("ich bin nd die hotline"));
+        assertFalse(new String(bytes("redirects.txt"), StandardCharsets.UTF_8).contains("ich bin nd die hotline"));
         assertFalse(java.util.Arrays.equals(bytes("persona.md"), bytes("migration/v3/persona.md")));
         YamlConfiguration v3 = YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(
                 res("migration/v3/config.yml"), StandardCharsets.UTF_8));
@@ -591,5 +594,37 @@ class ConfigMigrationTest {
         Files.writeString(other.resolve("knowledge.md"), "- eigenes\n");
         ConfigMigration.migrate(other, ConfigMigrationTest::res);
         assertEquals("- eigenes\n\n" + bundled.strip() + "\n", Files.readString(other.resolve("knowledge.md")));
+    }
+
+    @Test
+    void anUnchangedV3RedirectsFileIsReplacedAndACustomOneKeptWithAWarning() throws Exception {
+        installV3();
+        ConfigMigration.Result r = migrate();
+        assertArrayEquals(bytes("redirects.txt"), Files.readAllBytes(dir.resolve("redirects.txt")));
+        assertFalse(Files.readString(dir.resolve("redirects.txt")).contains("hotline"));
+        assertTrue(r.infos().contains("redirects.txt: replaced with the new default."), r.infos().toString());
+
+        Path other = Files.createTempDirectory(dir, "r");
+        Files.write(other.resolve("config.yml"), bytes("migration/v3/config.yml"));
+        for (String t : TEXT) Files.write(other.resolve(t), bytes("migration/v3/" + t));
+        Files.writeString(other.resolve("redirects.txt"), "frag {alias}\n");
+        ConfigMigration.Result r2 = ConfigMigration.migrate(other, ConfigMigrationTest::res);
+        assertEquals("frag {alias}\n", Files.readString(other.resolve("redirects.txt")));
+        assertTrue(r2.warnings().stream().anyMatch(w -> w.startsWith("redirects.txt: the default changed")), r2.warnings().toString());
+    }
+
+    @Test
+    void aV1ChainEndsWithTheNewRedirectsFile() throws Exception {
+        migrate();
+        assertArrayEquals(bytes("redirects.txt"), Files.readAllBytes(dir.resolve("redirects.txt")));
+    }
+
+    @Test
+    void redirectsStayUnchangedInTheEarlierSteps() throws Exception {
+        // 1 to 2 and 2 to 3 do not mention redirects.txt as replaced, only the 3 to 4 step does.
+        ConfigMigration.Result r = migrate();
+        long replaced = r.infos().stream().filter(i -> i.equals("redirects.txt: replaced with the new default.")).count();
+        assertEquals(1, replaced);
+        assertTrue(r.infos().stream().anyMatch(i -> i.startsWith("Unchanged:") && i.contains("redirects.txt")));
     }
 }
