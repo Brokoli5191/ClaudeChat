@@ -14,6 +14,7 @@ Orchestrator log. One line per step, newest phase last. Implementation by `phase
 | fix-4 | PASS | 330 | v0.2.1 |
 | fix-5 | PASS | 364 | v0.3.0 |
 | fix-6 | PASS | 416 | v0.4.0 |
+| fix-7 | PASS | 440 | v0.4.1 |
 
 ## fix-2
 
@@ -94,4 +95,5 @@ Orchestrator decisions: persona merge keeps the user's sentences ("Sprüche nimm
 
 - [x] persona.md merged by orchestrator from 853ebf4 (sha256 3ab6fe2e…), no " / " left; core prompt v5 in scratchpad (sha256 554953d1…)
 - [x] Implementation items 2-5 (phase-implementer): ec4ccd1, 440 tests, E2E 84/84. Paper API reads/writes config.yml as UTF-8 (javap), SnakeYAML allowUnicode default true (badge written literally), ConfigMigration/PluginState now read with explicit UTF-8, recording via ReplyDispatcher onLineSent, a skipping retry is logged as outcome skip
-- [ ] Review (phase-reviewer running)
+- [x] Review (phase-reviewer): PASS, 440 tests, E2E 84/84, persona merge checked line by line against 853ebf4, migration run on real 0.4.0/0.3.0/0.1.3 installs, badge literal UTF-8 in the written config, 5 mutations caught. Nits: re-dumped config.yml normalises quoting/comments (existing), one overlong Javadoc line in RecentLines, javap charset claim not re-run by the reviewer
+- [x] version=0.4.1, push session branch and main
