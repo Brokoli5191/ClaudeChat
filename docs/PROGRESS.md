@@ -109,3 +109,6 @@ Scope: chat-format.public default "&8&l[&c&lᴀɪ&8&l] &7{name} &8» &f{message}
 - [x] Implementation (phase-implementer): 24c69d8, 444 tests, E2E 84/84, migration/v5 from 55c0186, step 4->5 retargeted, chained runs from v4 log one merged chat-format line
 - [x] Review (phase-reviewer): PASS, 444 tests, E2E 84/84, every segment color and bold state asserted, migration run on real 0.4.1 (default and custom), 0.4.0, 0.3.0 and 0.1.3 installs, 3 mutations caught. Nits: long chained log (5->6 summary before the merged chat-format line), single quotes in the written yaml (existing)
 - [x] version=0.4.2, push session branch and main
+- [x] Release v0.4.2 with ClaudeChat-0.4.2.jar (run 47723882162 green on first attempt, sha256 6b1a138e…acbf7f450)
+- [x] E2E with the released jar on a fresh Paper 26.3 server: 2x 84/84, no brokoli5191 stack frames, console shows bold dark gray brackets, bold red tag, gray name, dark gray "»"
+- [x] Upgrade test 0.4.1 -> 0.4.2 on a real server (0.4.1 default format): config-version 5 -> 6, bak-v5 written, chat-format.public replaced with the new default, no new persona backup, second start changes nothing
