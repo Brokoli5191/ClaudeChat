@@ -15,6 +15,7 @@ Orchestrator log. One line per step, newest phase last. Implementation by `phase
 | fix-5 | PASS | 364 | v0.3.0 |
 | fix-6 | PASS | 416 | v0.4.0 |
 | fix-7 | PASS | 440 | v0.4.1 |
+| fix-8 | PASS | 444 | v0.4.2 |
 
 ## fix-2
 
@@ -106,4 +107,5 @@ Orchestrator decisions: persona merge keeps the user's sentences ("Sprüche nimm
 Scope: chat-format.public default "&8&l[&c&lᴀɪ&8&l] &7{name} &8» &f{message}" (brackets dark gray bold, tag red bold, name gray, "»" dark gray, message white, measured against the LuckPerms rank screenshot), migration 5->6 (config-version 6) replaces chat-format.public only if it still equals the 0.4.1 default, otherwise keeps it and says so in the log.
 
 - [x] Implementation (phase-implementer): 24c69d8, 444 tests, E2E 84/84, migration/v5 from 55c0186, step 4->5 retargeted, chained runs from v4 log one merged chat-format line
-- [ ] Review (phase-reviewer running)
+- [x] Review (phase-reviewer): PASS, 444 tests, E2E 84/84, every segment color and bold state asserted, migration run on real 0.4.1 (default and custom), 0.4.0, 0.3.0 and 0.1.3 installs, 3 mutations caught. Nits: long chained log (5->6 summary before the merged chat-format line), single quotes in the written yaml (existing)
+- [x] version=0.4.2, push session branch and main
