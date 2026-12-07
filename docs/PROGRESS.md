@@ -105,4 +105,5 @@ Orchestrator decisions: persona merge keeps the user's sentences ("Sprüche nimm
 
 Scope: chat-format.public default "&8&l[&c&lᴀɪ&8&l] &7{name} &8» &f{message}" (brackets dark gray bold, tag red bold, name gray, "»" dark gray, message white, measured against the LuckPerms rank screenshot), migration 5->6 (config-version 6) replaces chat-format.public only if it still equals the 0.4.1 default, otherwise keeps it and says so in the log.
 
-- [ ] Implementation (phase-implementer running)
+- [x] Implementation (phase-implementer): 24c69d8, 444 tests, E2E 84/84, migration/v5 from 55c0186, step 4->5 retargeted, chained runs from v4 log one merged chat-format line
+- [ ] Review (phase-reviewer running)
