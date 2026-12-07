@@ -37,7 +37,7 @@ LPC formatiert nur Nachrichten echter Spieler, Claudes Zeilen baut das Plugin de
 - MiniMessage-Tags wie `<red>` oder `<gradient:...>`
 - Platzhalter `{name}` und `{message}`
 
-Default: `&c&l[ᴀɪ] &7{name} &7» &f{message}` ("ᴀɪ" sind die Kapitälchen U+1D00 und U+026A, die Datei ist UTF-8). Mit `chat-format.whisper-incoming` und `chat-format.whisper-outgoing` lässt sich auch das Flüsterformat ändern. Leer heißt Vanilla. Nach der Änderung `/claudechat reload`.
+Default: `&8&l[&c&lᴀɪ&8&l] &7{name} &8» &f{message}` ("ᴀɪ" sind die Kapitälchen U+1D00 und U+026A, die Datei ist UTF-8). Mit `chat-format.whisper-incoming` und `chat-format.whisper-outgoing` lässt sich auch das Flüsterformat ändern. Leer heißt Vanilla. Nach der Änderung `/claudechat reload`.
 
 ## Optional: Serverwissen in `knowledge.md`
 
@@ -51,7 +51,8 @@ Beim ersten Start mit der neuen Version aktualisiert das Plugin die Dateien in `
 
 - `config.yml` bekommt die neuen Standardwerte (neuer Systemprompt, weniger Tippfehler, Gesprächsfenster und so weiter). Was du selbst geändert hast, zum Beispiel das Chatformat, bleibt. Die alte Datei liegt vorher als Sicherung daneben (`config.yml.bak-v1` bzw. `config.yml.bak-v2`). Seit 0.3.0 bekommt auch der Systemprompt den neuen Standardtext, wenn du ihn nicht geändert hast. Entfernte Schlüssel fallen weg.
 - `persona.md` wird durch die neue ersetzt, wenn du sie nie geändert hast. Hast du sie angepasst, bleibt deine Fassung und im Log steht eine Warnung. Die neue Standard-Persona liegt dann nur im Jar, du kannst sie dir von dort holen.
-- Seit 0.4.1 (Stufe 4 auf 5) wird `persona.md` immer durch die neue Fassung ersetzt, die alte liegt als `persona.md.bak-v4` daneben. `chat-format.public` bekommt immer den neuen Standard (`&c&l[ᴀɪ] &7{name} &7» &f{message}`), dein alter Wert steht in `config.yml.bak-v4` und im Log. Ein eigener Systemprompt bleibt.
+- Seit 0.4.1 (Stufe 4 auf 5) wird `persona.md` immer durch die neue Fassung ersetzt, die alte liegt als `persona.md.bak-v4` daneben. `chat-format.public` bekommt immer den neuen Standard, dein alter Wert steht in `config.yml.bak-v4` und im Log. Ein eigener Systemprompt bleibt.
+- Seit 0.4.2 (Stufe 5 auf 6) hat `chat-format.public` den Standard `&8&l[&c&lᴀɪ&8&l] &7{name} &8» &f{message}`. Hast du das Format noch auf dem Stand von 0.4.1 (`&c&l[ᴀɪ] &7{name} &7» &f{message}`), wird es ersetzt, ein eigenes Format bleibt (das Log sagt es). Die alte Datei liegt als `config.yml.bak-v5` daneben.
 - Im Log steht einmal eine kurze Zusammenfassung, was passiert ist. Bei jedem weiteren Start oder `/claudechat reload` passiert nichts mehr.
 
 ## Befehle

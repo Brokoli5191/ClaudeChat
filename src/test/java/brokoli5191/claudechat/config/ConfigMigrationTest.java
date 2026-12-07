@@ -93,7 +93,7 @@ class ConfigMigrationTest {
         assertFalse(y.contains("mood.sulk-timeout-minutes"));
         assertEquals(60, y.getInt("conversation.window-seconds"));
         assertEquals(8, y.getInt("conversation.max-turns"));
-        assertEquals(5, y.getInt("config-version"));
+        assertEquals(6, y.getInt("config-version"));
         assertEquals(v2.get("redirect.targets"), y.get("redirect.targets"));
 
         // Backup of the user's file, byte for byte.
@@ -247,6 +247,8 @@ class ConfigMigrationTest {
         assertEquals(4, YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(
                 res("migration/v4/config.yml"), StandardCharsets.UTF_8)).getInt("config-version"));
         assertEquals(5, YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(
+                res("migration/v5/config.yml"), StandardCharsets.UTF_8)).getInt("config-version"));
+        assertEquals(6, YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(
                 res("config.yml"), StandardCharsets.UTF_8)).getInt("config-version"));
     }
 
@@ -265,7 +267,7 @@ class ConfigMigrationTest {
         assertEquals(bundledFormat(), y.getString("chat-format.public"));
         assertEquals(v3.getString("system-prompt"), y.getString("system-prompt"));
         assertTrue(y.getString("system-prompt").contains("Numbers as digits"));
-        assertEquals(5, y.getInt("config-version"));
+        assertEquals(6, y.getInt("config-version"));
         assertTrue(Files.exists(dir.resolve("config.yml.bak-v2")));
         assertTrue(Files.exists(dir.resolve("config.yml.bak-v3")));
         assertFalse(Files.exists(dir.resolve("config.yml.bak-v1")));
@@ -316,7 +318,7 @@ class ConfigMigrationTest {
         Files.writeString(dir.resolve("persona.md"), "mein eigener text\n");
         ConfigMigration.Result r = migrate();
         YamlConfiguration y = config();
-        assertEquals(5, y.getInt("config-version"));
+        assertEquals(6, y.getInt("config-version"));
         assertEquals(bundledFormat(), y.getString("chat-format.public"));
         assertTrue(y.getString("system-prompt").contains("Numbers as digits"));
         assertTrue(Files.readString(dir.resolve("config.yml.bak-v4")).contains("&6<{name}> &f{message}"));
@@ -424,7 +426,7 @@ class ConfigMigrationTest {
         YamlConfiguration bundled = YamlConfiguration.loadConfiguration(
                 new java.io.InputStreamReader(res("config.yml"), StandardCharsets.UTF_8));
 
-        assertEquals(5, y.getInt("config-version"));
+        assertEquals(6, y.getInt("config-version"));
         assertEquals("claude-sonnet-5-5", y.getString("model"));
         assertEquals(2.0, y.getDouble("pricing.input-per-mtok"));
         assertEquals(10.0, y.getDouble("pricing.output-per-mtok"));
@@ -565,10 +567,10 @@ class ConfigMigrationTest {
     }
 
     @Test
-    void theOlderInstallsEndAtV5WithEveryBackup() throws Exception {
+    void theOlderInstallsEndAtV6WithEveryBackup() throws Exception {
         // 0.1.3
         ConfigMigration.migrate(dir, ConfigMigrationTest::res);
-        assertEquals(5, config().getInt("config-version"));
+        assertEquals(6, config().getInt("config-version"));
         for (int v = 1; v <= 4; v++) assertTrue(Files.exists(dir.resolve("config.yml.bak-v" + v)), "0.1.3 bak-v" + v);
         assertEquals("claude-sonnet-5-5", config().getString("model"));
         // 0.2.1
@@ -576,7 +578,7 @@ class ConfigMigrationTest {
         Files.write(two.resolve("config.yml"), bytes("migration/v2/config.yml"));
         for (String t : TEXT) Files.write(two.resolve(t), bytes("migration/v2/" + t));
         ConfigMigration.migrate(two, ConfigMigrationTest::res);
-        assertEquals(5, YamlConfiguration.loadConfiguration(two.resolve("config.yml").toFile()).getInt("config-version"));
+        assertEquals(6, YamlConfiguration.loadConfiguration(two.resolve("config.yml").toFile()).getInt("config-version"));
         assertFalse(Files.exists(two.resolve("config.yml.bak-v1")));
         assertTrue(Files.exists(two.resolve("config.yml.bak-v2")));
         assertTrue(Files.exists(two.resolve("config.yml.bak-v3")));
@@ -585,10 +587,10 @@ class ConfigMigrationTest {
     }
 
     @Test
-    void the030ChainEndsAtV5WithBackupsV3AndV4() throws Exception {
+    void the030ChainEndsAtV6WithBackupsV3AndV4() throws Exception {
         installV3();
         migrate();
-        assertEquals(5, config().getInt("config-version"));
+        assertEquals(6, config().getInt("config-version"));
         assertTrue(Files.exists(dir.resolve("config.yml.bak-v3")));
         assertTrue(Files.exists(dir.resolve("config.yml.bak-v4")));
         assertFalse(Files.exists(dir.resolve("config.yml.bak-v2")));
@@ -719,15 +721,15 @@ class ConfigMigrationTest {
         ConfigMigration.Result r = migrate();
         YamlConfiguration y = config();
 
-        assertEquals(5, y.getInt("config-version"));
-        assertEquals("&c&l[" + BADGE + "] &7{name} &7\u00bb &f{message}", y.getString("chat-format.public"));
+        assertEquals(6, y.getInt("config-version"));
+        assertEquals("&8&l[&c&l" + BADGE + "&8&l] &7{name} &8\u00bb &f{message}", y.getString("chat-format.public"));
         assertEquals("&d[von {name}] &f{message}", y.getString("chat-format.whisper-incoming"), "whisper formats stay");
         assertEquals(golden().stripTrailing(), y.getString("system-prompt").stripTrailing(), "unchanged prompt becomes v5");
         assertArrayEquals(bytes("persona.md"), Files.readAllBytes(dir.resolve("persona.md")));
         assertArrayEquals(bytes("migration/v4/persona.md"), Files.readAllBytes(dir.resolve("persona.md.bak-v4")));
         assertArrayEquals(v4Config, Files.readAllBytes(dir.resolve("config.yml.bak-v4")));
         assertTrue(Files.readString(dir.resolve("config.yml.bak-v4")).contains("&6<{name}> &f{message}"));
-        assertFalse(Files.exists(dir.resolve("config.yml.bak-v3")), "only the 4 to 5 step ran");
+        assertFalse(Files.exists(dir.resolve("config.yml.bak-v3")), "only the 4 to 5 and 5 to 6 steps ran");
         assertFalse(Files.exists(dir.resolve("persona.md.bak-v3")));
         for (String t : List.of("knowledge.md", "refusals.txt", "redirects.txt")) {
             assertArrayEquals(bytes(t), Files.readAllBytes(dir.resolve(t)), t);
@@ -739,15 +741,18 @@ class ConfigMigrationTest {
         assertTrue(contains(written, "\u00bb".getBytes(StandardCharsets.UTF_8)));
         String text = new String(written, StandardCharsets.UTF_8);
         assertFalse(text.contains("\\u1D00") || text.contains("\\u1d00") || text.contains("\\u026A") || text.contains("\\u026a"), text);
-        assertTrue(text.contains("[" + BADGE + "] &7{name} &7\u00bb &f{message}"), text);
+        assertTrue(text.contains("&c&l" + BADGE + "&8&l] &7{name} &8\u00bb &f{message}"), text);
 
         String log = String.join("\n", r.infos());
         assertTrue(log.contains("version 4 to 5"), log);
         assertTrue(
                 log.contains(
-                        "chat-format.public replaced with the new default, old value: '&6<{name}> &f{message}'"
-                                + " (also in config.yml.bak-v4)"),
+                        "chat-format.public replaced with the new default: '" + bundledFormat()
+                                + "', old value: '&6<{name}> &f{message}' (also in config.yml.bak-v4)"),
                 log);
+        assertFalse(log.contains("customized, kept"), "no contradiction in a chained run: " + log);
+        assertFalse(log.contains("was the 0.4.1 default"), log);
+        assertTrue(Files.exists(dir.resolve("config.yml.bak-v5")));
         assertTrue(log.contains("persona.md replaced with the new default, old version in persona.md.bak-v4"), log);
         assertFalse(log.contains("system-prompt was customized"), log);
         assertFalse(log.contains("your customized system-prompt was kept"), log);
@@ -829,11 +834,119 @@ class ConfigMigrationTest {
         YamlConfiguration y = YamlConfiguration.loadConfiguration(
                 new java.io.InputStreamReader(res("config.yml"), StandardCharsets.UTF_8));
         String saved = y.saveToString();
-        assertTrue(saved.contains("[" + BADGE + "]"), "no \\u escape");
+        assertTrue(saved.contains(BADGE), "no \\u escape");
         // A fresh install (config.yml copied from the jar) loads the same value.
         Files.write(dir.resolve("config.yml"), bytes("config.yml"));
         var loaded = PluginState.load(dir, ConfigMigrationTest::res, k -> null, "26.3", true);
-        assertEquals("&c&l[" + BADGE + "] &7{name} &7\u00bb &f{message}", loaded.state().config().chatFormat().publicFormat());
+        assertEquals("&8&l[&c&l" + BADGE + "&8&l] &7{name} &8\u00bb &f{message}", loaded.state().config().chatFormat().publicFormat());
         assertTrue(loaded.infos().isEmpty());
+    }
+
+    // ---- step 5 to 6 (0.4.2) ---------------------------------------------------------------
+
+    private static final String V5_FORMAT = "&c&l[" + BADGE + "] &7{name} &7\u00bb &f{message}";
+    private static final String V6_FORMAT = "&8&l[&c&l" + BADGE + "&8&l] &7{name} &8\u00bb &f{message}";
+
+    private void installV5() throws Exception {
+        Files.write(dir.resolve("config.yml"), bytes("migration/v5/config.yml"));
+        for (String t : TEXT) Files.write(dir.resolve(t), bytes("migration/v5/" + t));
+    }
+
+    @Test
+    void theShippedV5FilesAreTheRelease041Defaults() throws Exception {
+        YamlConfiguration v5 = YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(
+                res("migration/v5/config.yml"), StandardCharsets.UTF_8));
+        assertEquals(5, v5.getInt("config-version"));
+        assertEquals(V5_FORMAT, v5.getString("chat-format.public"));
+        assertEquals(V6_FORMAT, bundledFormat());
+        for (String t : TEXT) assertArrayEquals(bytes(t), bytes("migration/v5/" + t), t + " is identical in v5 and v6");
+    }
+
+    @Test
+    void aReal041InstallGetsTheNewFormatAndNothingElse() throws Exception {
+        installV5();
+        byte[] v5Config = Files.readAllBytes(dir.resolve("config.yml"));
+        ConfigMigration.Result r = migrate();
+        YamlConfiguration y = config();
+        assertEquals(6, y.getInt("config-version"));
+        assertEquals(V6_FORMAT, y.getString("chat-format.public"));
+        assertArrayEquals(v5Config, Files.readAllBytes(dir.resolve("config.yml.bak-v5")));
+        assertFalse(Files.exists(dir.resolve("config.yml.bak-v4")), "only the 5 to 6 step ran");
+        for (String t : TEXT) assertArrayEquals(bytes(t), Files.readAllBytes(dir.resolve(t)), t);
+        assertFalse(Files.exists(dir.resolve("persona.md.bak-v4")));
+
+        byte[] written = Files.readAllBytes(dir.resolve("config.yml"));
+        assertTrue(contains(written, BADGE_UTF8), "literal UTF-8 bytes of the badge");
+        assertTrue(contains(written, "\u00bb".getBytes(StandardCharsets.UTF_8)));
+        String text = new String(written, StandardCharsets.UTF_8);
+        assertFalse(text.toLowerCase().contains("\\u1d00") || text.toLowerCase().contains("\\u026a"), text);
+        assertTrue(text.contains("&c&l" + BADGE + "&8&l] &7{name} &8\u00bb &f{message}"), text);
+
+        String log = String.join("\n", r.infos());
+        assertTrue(log.contains("version 5 to 6"), log);
+        assertTrue(log.contains("was the 0.4.1 default, replaced with the new default: '" + V6_FORMAT + "'"), log);
+        assertTrue(r.warnings().isEmpty(), r.warnings().toString());
+
+        java.util.Map<String, byte[]> before = snapshot();
+        ConfigMigration.Result again = migrate();
+        assertTrue(again.infos().isEmpty() && again.warnings().isEmpty());
+        java.util.Map<String, byte[]> after = snapshot();
+        assertEquals(before.keySet(), after.keySet());
+        for (String n : before.keySet()) assertArrayEquals(before.get(n), after.get(n), n);
+    }
+
+    @Test
+    void aCustomFormatOf041IsKeptAndTheLogSaysSo() throws Exception {
+        installV5();
+        editConfig("public: \"" + V5_FORMAT + "\"", "public: \"&6<{name}> &f{message}\"");
+        editConfig("whisper-incoming: \"\"", "whisper-incoming: \"&d[von {name}] &f{message}\"");
+        ConfigMigration.Result r = migrate();
+        YamlConfiguration y = config();
+        assertEquals(6, y.getInt("config-version"));
+        assertEquals("&6<{name}> &f{message}", y.getString("chat-format.public"));
+        assertEquals("&d[von {name}] &f{message}", y.getString("chat-format.whisper-incoming"));
+        assertTrue(Files.readString(dir.resolve("config.yml.bak-v5")).contains("&6<{name}>"));
+        String log = String.join("\n", r.infos());
+        assertTrue(
+                log.contains("chat-format.public is customized, kept: '&6<{name}> &f{message}' (the new default is '"
+                        + V6_FORMAT + "')"),
+                log);
+        assertFalse(log.contains("was the 0.4.1 default"), log);
+        // second start: silent
+        ConfigMigration.Result again = migrate();
+        assertTrue(again.infos().isEmpty() && again.warnings().isEmpty());
+        assertEquals("&6<{name}> &f{message}", config().getString("chat-format.public"));
+    }
+
+    @Test
+    void theOlderChainsEndAtV6WithTheNewFormatAndAllBackups() throws Exception {
+        // 0.4.0 with a custom format: the 4 to 5 step replaces it, 5 to 6 upgrades what it set
+        installV4();
+        editConfig(V4_PUBLIC, "public: \"&6<{name}> &f{message}\"");
+        ConfigMigration.Result r = migrate();
+        assertEquals(V6_FORMAT, config().getString("chat-format.public"));
+        for (int v = 4; v <= 5; v++) assertTrue(Files.exists(dir.resolve("config.yml.bak-v" + v)), "bak-v" + v);
+        assertTrue(Files.readString(dir.resolve("config.yml.bak-v5")).contains(V5_FORMAT.substring(0, 12)));
+        assertTrue(Files.readString(dir.resolve("config.yml.bak-v4")).contains("&6<{name}>"));
+        String log = String.join("\n", r.infos());
+        assertEquals(1, log.lines().filter(l -> l.startsWith("chat-format.public")).count(), log);
+        // 0.3.0
+        Path three = Files.createTempDirectory(dir, "v3");
+        Files.write(three.resolve("config.yml"), bytes("migration/v3/config.yml"));
+        for (String t : TEXT) Files.write(three.resolve(t), bytes("migration/v3/" + t));
+        ConfigMigration.migrate(three, ConfigMigrationTest::res);
+        YamlConfiguration y3 = YamlConfiguration.loadConfiguration(three.resolve("config.yml").toFile());
+        assertEquals(6, y3.getInt("config-version"));
+        assertEquals(V6_FORMAT, y3.getString("chat-format.public"));
+        for (int v = 3; v <= 5; v++) assertTrue(Files.exists(three.resolve("config.yml.bak-v" + v)), "0.3.0 bak-v" + v);
+        // 0.1.3 (the default fixture)
+        Path one = Files.createTempDirectory(dir, "v1");
+        Files.write(one.resolve("config.yml"), bytes("migration/v1/config.yml"));
+        for (String t : TEXT) Files.write(one.resolve(t), bytes("migration/v1/" + t));
+        ConfigMigration.migrate(one, ConfigMigrationTest::res);
+        YamlConfiguration y1 = YamlConfiguration.loadConfiguration(one.resolve("config.yml").toFile());
+        assertEquals(6, y1.getInt("config-version"));
+        assertEquals(V6_FORMAT, y1.getString("chat-format.public"));
+        for (int v = 1; v <= 5; v++) assertTrue(Files.exists(one.resolve("config.yml.bak-v" + v)), "0.1.3 bak-v" + v);
     }
 }

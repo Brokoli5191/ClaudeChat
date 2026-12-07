@@ -173,7 +173,7 @@ class ChatTemplateTest {
     @Test
     void theDefaultPublicFormatLooksLikeAPlayerWithARank() throws Exception {
         String format = bundledPublicFormat();
-        assertEquals("&c&l[\u1d00\u026a] &7{name} &7\u00bb &f{message}", format);
+        assertEquals("&8&l[&c&l\u1d00\u026a&8&l] &7{name} &8\u00bb &f{message}", format);
         // The same call ChatService makes for chat-format.public.
         ChatTemplate t = ChatTemplate.parseOrDefault(format, format, w -> org.junit.jupiter.api.Assertions.fail(w));
         Component c = t.render(Component.text("Claude"), Component.text("hallo zusammen"));
@@ -181,17 +181,38 @@ class ChatTemplateTest {
                 "[\u1d00\u026a] Claude \u00bb hallo zusammen",
                 net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(c));
         List<Seg> segs = flatten(c);
-        Seg badge = segs.stream().filter(x -> x.text().contains("\u1d00\u026a")).findFirst().orElseThrow();
-        assertEquals("[\u1d00\u026a]", badge.text().strip());
-        assertEquals(NamedTextColor.RED, badge.color());
-        assertTrue(badge.bold(), "the badge is bold");
-        Seg name = segs.stream().filter(x -> x.text().contains("Claude")).findFirst().orElseThrow();
+        Seg open = segs.get(0);
+        assertEquals("[", open.text());
+        assertEquals(NamedTextColor.DARK_GRAY, open.color());
+        assertTrue(open.bold(), "the opening bracket is bold");
+        Seg tag = segs.get(1);
+        assertEquals("\u1d00\u026a", tag.text());
+        assertEquals(NamedTextColor.RED, tag.color());
+        assertTrue(tag.bold(), "the tag is bold");
+        Seg close = segs.get(2);
+        assertEquals("] ", close.text());
+        assertEquals(NamedTextColor.DARK_GRAY, close.color());
+        assertTrue(close.bold(), "the closing bracket is bold");
+        Seg name = segs.get(3);
+        assertEquals("Claude ", name.text());
         assertEquals(NamedTextColor.GRAY, name.color());
+        assertNotBoldTrue(c, "Claude");
         assertFalse(name.bold(), "bold is not inherited from the badge");
-        assertTrue(name.text().contains("\u00bb"), "the arrow shares the gray style: " + segs);
+        Seg arrow = segs.get(4);
+        assertEquals("\u00bb ", arrow.text());
+        assertEquals(NamedTextColor.DARK_GRAY, arrow.color());
+        assertFalse(arrow.bold(), "the arrow is not bold");
         Seg message = segs.get(segs.size() - 1);
         assertEquals("hallo zusammen", message.text());
         assertEquals(NamedTextColor.WHITE, message.color());
         assertFalse(message.bold());
+        assertEquals(6, segs.size(), segs.toString());
+    }
+
+    private static void assertNotBoldTrue(Component c, String text) {
+        if (c instanceof TextComponent t && t.content().contains(text)) {
+            assertTrue(t.decoration(TextDecoration.BOLD) != TextDecoration.State.TRUE, text);
+        }
+        for (Component ch : c.children()) assertNotBoldTrue(ch, text);
     }
 }

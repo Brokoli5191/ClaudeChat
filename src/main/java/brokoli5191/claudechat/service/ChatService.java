@@ -45,7 +45,7 @@ public final class ChatService {
 
     private static final String FALLBACK_REDIRECT = "frag {alias}";
 
-    static final String DEFAULT_PUBLIC = "&c&l[\u1d00\u026a] &7{name} &7\u00bb &f{message}";
+    static final String DEFAULT_PUBLIC = "&8&l[&c&l\u1d00\u026a&8&l] &7{name} &8\u00bb &f{message}";
 
     /** Everything derived from one PluginConfig snapshot. */
     private record Output(

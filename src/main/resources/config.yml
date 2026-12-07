@@ -1,4 +1,4 @@
-config-version: 5             # used by the upgrade migration, do not change
+config-version: 6             # used by the upgrade migration, do not change
 bot-name: "Claude"
 model: "claude-sonnet-5-5"
 # Cheaper alternative: Claude Haiku 5.5. Replace the model line above and the pricing block
@@ -24,7 +24,7 @@ triggers:
   reply-window-minutes: 5
 
 chat-format:                # LPC syntax: &-codes, &#RRGGBB, MiniMessage; {name} {message}
-  public: "&c&l[ᴀɪ] &7{name} &7» &f{message}"
+  public: "&8&l[&c&lᴀɪ&8&l] &7{name} &8» &f{message}"
   whisper-incoming: ""      # empty = vanilla whisper format
   whisper-outgoing: ""
 

@@ -196,3 +196,11 @@ Automatisch geprüft: `ChatTemplateTest` (Stil des Standardformats), `ChatServic
 - [ ] Eine kurze Antwort ("jo", "ja klar") zweimal hintereinander kommt ohne zweite Anfrage durch (Log der Anfragen: keine `repeat`-Zeile). Ein Satz mit mindestens 3 Wörtern, den Claude wörtlich schon gesagt hat, löst weiter genau eine zweite Anfrage aus.
 - [ ] Antwortet die zweite Anfrage mit `<<skip>>` (schwer zu provozieren, im Zweifel im Mock-E2E geprüft), erscheint die erste Antwort im Chat und im Log steht `repeat`, dann `skip`.
 - [ ] Eine Antwort, die wegen eines vollen Chats verworfen wird (viele Spieler schreiben gleichzeitig), zählt nicht als gesagt: derselbe Satz kommt danach ohne zweite Anfrage durch.
+
+## Fix 8 (0.4.2): Chatformat wie ein LuckPerms-Rang, Migration 5→6
+
+Automatisch geprüft: `ChatTemplateTest` (Farben und Fett je Segment), `ConfigMigrationTest` (Schritt 5→6, Ketten ab 0.4.0, 0.3.0 und 0.1.3, UTF-8-Bytes) und `tools/e2e/run_e2e.py`. Offen sind die Punkte mit echtem Client.
+
+- [ ] Die Zeile von Claude neben die eines Spielers mit LuckPerms-Rang halten: "[" und "]" dunkelgrau und fett, "ᴀɪ" rot und fett, "Claude" grau ohne Fett, "»" dunkelgrau ohne Fett, die Nachricht weiß. Gleiche Abstände, gleiche Farben, kein sichtbarer Unterschied zum Rang-Spieler.
+- [ ] Update einer echten 0.4.1-Installation (nur das Jar tauschen): Im Log steht einmal "Upgraded config.yml from version 5 to 6", `config.yml.bak-v5` liegt daneben, `config-version: 6`, `chat-format.public` ist der neue Standard (ᴀɪ und » als Zeichen in der Datei). Zweiter Start: keine Migrationsmeldung.
+- [ ] Update einer 0.4.1-Installation mit eigenem `chat-format.public`: Das Format bleibt, im Log steht "chat-format.public is customized, kept: ... (the new default is ...)".

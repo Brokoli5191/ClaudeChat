@@ -95,7 +95,7 @@ Echte Spieler schicken Antwort und Kommentar getrennt, also etwa „auf höhe 15
   - Hex-Farben als `&#RRGGBB`
   - zusätzlich MiniMessage-Tags (`<red>`, `<#ff0000>`, `<gradient:…>`), falls jemand das lieber mag
   - Platzhalter `{name}` und `{message}`
-- `chat-format.public`, Default `&c&l[ᴀɪ] &7{name} &7» &f{message}` (fix-7). „[ᴀɪ]“ ist rot und fett (`&c&l`), danach sind Name und „»“ grau (`&7`, ohne Fett, weil jeder Farbcode die Formatierung zurücksetzt) und die Nachricht weiß. So sieht Claude aus wie ein Spieler mit LuckPerms-Rang. „ᴀɪ“ besteht aus den Kapitälchen U+1D00 und U+026A, „»“ ist U+00BB. Die `config.yml` wird immer als UTF-8 gelesen und geschrieben (Bukkits `FileConfiguration.load(File)`/`save(File)` und `JavaPlugin.reloadConfig`, `saveResource` kopiert Bytes, SnakeYAML schreibt die Zeichen wörtlich und nicht als `\u`-Escape); unser eigener Code (`ConfigMigration`, `PluginState`) gibt den Zeichensatz explizit an.
+- `chat-format.public`, Default `&8&l[&c&lᴀɪ&8&l] &7{name} &8» &f{message}` (fix-8, vorher fix-7). Die Klammern „[“ und „]“ sind dunkelgrau und fett (`&8&l`), „ᴀɪ“ rot und fett (`&c&l`), der Name grau (`&7`, ohne Fett, weil jeder Farbcode die Formatierung zurücksetzt), „»“ dunkelgrau (`&8`, ohne Fett) und die Nachricht weiß (gemessen am LuckPerms-Rang eines echten Spielers). So sieht Claude aus wie ein Spieler mit LuckPerms-Rang. „ᴀɪ“ besteht aus den Kapitälchen U+1D00 und U+026A, „»“ ist U+00BB. Die `config.yml` wird immer als UTF-8 gelesen und geschrieben (Bukkits `FileConfiguration.load(File)`/`save(File)` und `JavaPlugin.reloadConfig`, `saveResource` kopiert Bytes, SnakeYAML schreibt die Zeichen wörtlich und nicht als `\u`-Escape); unser eigener Code (`ConfigMigration`, `PluginState`) gibt den Zeichensatz explizit an.
 - `chat-format.whisper-incoming` und `chat-format.whisper-outgoing`, Platzhalter `{name}` und `{message}`. Leer (Default) heißt Vanilla-Flüsterformat über translatable Components (1.2).
 - Umsetzung `ChatTemplate`:
   1. Legacy-Codes und `&#RRGGBB` mit einem eigenen Konverter in MiniMessage-Tags übersetzen. Wie bei Legacy setzt ein Farbcode die Formatierung zurück. `&&` steht für ein literales `&`.
@@ -470,7 +470,7 @@ Brigadier über `getLifecycleManager()` und `LifecycleEvents.COMMANDS`, mit Tab-
 ## 11. config.yml (Defaults)
 
 ```yaml
-config-version: 5             # used by the upgrade migration, do not change
+config-version: 6             # used by the upgrade migration, do not change
 bot-name: "Claude"
 model: "claude-sonnet-5-5"
 # Cheaper alternative: Claude Haiku 5.5. Replace the model line above and the pricing block
@@ -496,7 +496,7 @@ triggers:
   reply-window-minutes: 5
 
 chat-format:                # LPC syntax: &-codes, &#RRGGBB, MiniMessage; {name} {message}
-  public: "&c&l[ᴀɪ] &7{name} &7» &f{message}"
+  public: "&8&l[&c&lᴀɪ&8&l] &7{name} &8» &f{message}"
   whisper-incoming: ""      # empty = vanilla whisper format
   whisper-outgoing: ""
 
@@ -608,6 +608,7 @@ messages:
   - **`system-prompt`:** Ist er noch der v4-Default, wird der ganze Prompt der v5-Default (neu ist nur die Namenszeile „Address players by name only when it makes sense.“). Ein eigener Prompt bleibt, im Log steht ein kurzer Hinweis, dass der neue Default die Namenszeile geändert hat und der eigene Prompt behalten wurde.
   - `knowledge.md`, `refusals.txt`, `redirects.txt` sind in v4 und v5 gleich: nichts zu tun.
   - Die `config.yml` wird als UTF-8 gelesen und geschrieben, „ᴀɪ“ bleibt wörtlich in der Datei.
+- **Schritt 5→6** (0.4.2): Sicherung `config.yml.bak-v5`, alter Stand ist der Default von 0.4.1 (`migration/v5/`, Kopie aus Release 0.4.1; Schritt 4→5 zielt jetzt auf `migration/v5/`), neuer Stand der mitgelieferte Default. Nur `chat-format.public` ändert sich (Format siehe 2.2). Ist es noch der 0.4.1-Default `&c&l[ᴀɪ] &7{name} &7» &f{message}`, wird es der neue Default, Log: `chat-format.public was the 0.4.1 default, replaced with the new default: '...'`. Hat der Nutzer es geändert, bleibt es, Log: `chat-format.public is customized, kept: '...' (the new default is '...')`. Persona, Prompt und Textdateien sind in v5 und v6 gleich (allgemeine Regel, nichts zu tun). Bei einer Kette ab 4 setzt Schritt 4→5 immer den 0.4.1-Default, Schritt 5→6 hebt genau diesen Wert an; das Log fasst beides zu einer Zeile zusammen (`chat-format.public replaced with the new default: '<neu>', old value: '<vor 4→5>' (also in config.yml.bak-v4)`), ohne „customized, kept“.
 - Nach einer Migration steht eine kurze Zusammenfassung im Log: Schlüssel mit neuem Default, entfernte, hinzugefügte, behaltene eigene Werte und je Textdatei ersetzt, mit Warnung behalten oder unverändert. Läuft keine Migration, wird nichts zusätzlich geloggt.
 
 Ab 100.000 Token Prompt-Länge gelten bei Haiku 5.5 die fünffachen Preise. Unsere Prompts liegen weit darunter. Schätzt der `PromptBuilder` (Zeichen ÷ 3) einen Prompt trotzdem auf über 50.000 Token, wird der älteste Verlauf gekürzt, bis er darunter liegt.

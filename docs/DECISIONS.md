@@ -247,3 +247,10 @@ Nur die Namenszeile ändert sich: "- Address players by name only when it makes 
 - Eigene Entscheidung: Die Warnung "eigene Persona behalten" aus einem früheren Schritt entfällt auch, wenn Schritt 4→5 die Datei ersetzt (die Meldung "persona.md replaced ..." zählt wie "persona.md was customized ...").
 - Eigene Entscheidung: Ist der alte Wert von `chat-format.public` schon der neue Default, gibt es keine Logzeile.
 - `knowledge.md`, `refusals.txt`, `redirects.txt` sind in v4 und v5 gleich: allgemeine Regel, nichts ändert sich.
+
+## fix-8 / Spec 2.2 und 11: Chatformat nach LuckPerms-Vorbild, Migration 5→6 (Entscheidung des Nutzers, Details eigene Entscheidung)
+
+- Das Format (`&8&l[&c&lᴀɪ&8&l] &7{name} &8» &f{message}`) ist Wunsch des Nutzers, gemessen am Screenshot eines LuckPerms-Rangs. Der Fallback `ChatService.DEFAULT_PUBLIC` ist identisch mit der `config.yml` (ein Test prüft das).
+- `migration/v5/*` sind byteidentische Kopien aus Release 0.4.1 (`55c0186`). Schritt 4→5 zielt jetzt auf `migration/v5/` statt auf den mitgelieferten Default, damit ältere Installationen jede Stufe mit eigener Sicherung durchlaufen.
+- Schritt 5→6 nutzt die allgemeine Regel (unveränderter Default wird ersetzt, eigener Wert bleibt); der Hook fügt nur die beiden Logzeilen hinzu. Ein eigenes Format wird nie überschrieben.
+- Kette ab 4: Schritt 4→5 setzt immer den 0.4.1-Default, Schritt 5→6 hebt ihn an. Damit das Log nicht widersprüchlich ist (zwei „replaced“-Zeilen, die erste mit einem Wert, der nie bleibt), fasst `ConfigMigration.migrate` beide Zeilen zu einer zusammen: neuer Wert plus der Wert vor Schritt 4→5 und die Sicherung `config.yml.bak-v4`. „customized, kept“ erscheint dort nie.

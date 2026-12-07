@@ -26,7 +26,10 @@ import org.bukkit.configuration.file.YamlConfiguration;
 public final class ConfigMigration {
 
     /** The config-version of the bundled config.yml. */
-    public static final int CURRENT = 5;
+    public static final int CURRENT = 6;
+
+    /** The key whose value 0.4.1 always replaces and 0.4.2 replaces while it is the 0.4.1 default. */
+    private static final String CHAT_FORMAT_PUBLIC = "chat-format.public";
 
     /** What a run did: info lines (the summary) and warnings. Both empty when nothing ran. */
     public record Result(List<String> infos, List<String> warnings) {
@@ -47,7 +50,8 @@ public final class ConfigMigration {
                     ConfigMigration::v1ToV2,
                     ConfigMigration::v2ToV3,
                     ConfigMigration::v3ToV4,
-                    ConfigMigration::v4ToV5);
+                    ConfigMigration::v4ToV5,
+                    ConfigMigration::v5ToV6);
 
     private static final List<String> TEXT_FILES =
             List.of("persona.md", "knowledge.md", "refusals.txt", "redirects.txt");
@@ -77,6 +81,7 @@ public final class ConfigMigration {
         } catch (IOException | RuntimeException e) {
             throw new IllegalStateException("config migration failed: " + e, e);
         }
+        mergeChatFormatNotes(infos);
         // A customised text file is met by every step that changed its default: warn once. The
         // steps to versions 4 and 5 replace persona.md in any case (old version backed up), so an
         // earlier "your own version was kept" warning about it would be wrong by then.
@@ -92,6 +97,38 @@ public final class ConfigMigration {
                         .distinct()
                         .filter(w -> !(replacedPersona && w.startsWith("persona.md: ")))
                         .toList());
+    }
+
+    private static final String V5_NOTE = CHAT_FORMAT_PUBLIC + " replaced with the new default, old value: '";
+    private static final String V6_NOTE = CHAT_FORMAT_PUBLIC + " was the 0.4.1 default, replaced with the new default: '";
+
+    /**
+     * An older install passes step 4 to 5 (which sets the 0.4.1 default) and then 5 to 6 (which
+     * upgrades exactly that value). Two lines would read as a contradiction, so they become one:
+     * the final value and the value the user had before.
+     */
+    private static void mergeChatFormatNotes(List<String> infos) {
+        int i5 = -1;
+        int i6 = -1;
+        for (int i = 0; i < infos.size(); i++) {
+            if (infos.get(i).startsWith(V5_NOTE)) i5 = i;
+            if (infos.get(i).startsWith(V6_NOTE)) i6 = i;
+        }
+        if (i5 < 0 || i6 < 0) return;
+        String v5 = infos.get(i5);
+        String old = v5.substring(V5_NOTE.length(), v5.lastIndexOf("' (also in "));
+        String now = infos.get(i6).substring(V6_NOTE.length());
+        String backup = v5.substring(v5.lastIndexOf("(also in "));
+        infos.set(
+                i6,
+                CHAT_FORMAT_PUBLIC
+                        + " replaced with the new default: '"
+                        + now
+                        + ", old value: '"
+                        + old
+                        + "' "
+                        + backup);
+        infos.remove(i5);
     }
 
     /** The file's config-version, 1 when absent, or 0 when the file cannot be parsed. */
@@ -130,10 +167,49 @@ public final class ConfigMigration {
 
     // ---- step 4 to 5 ----------------------------------------------------------------------
 
-    /** The target is the bundled default (empty prefix), with the 0.4.1 rules (see {@link #V5}). */
+    /** The target is the 0.4.1 default (migration/v5), with the 0.4.1 rules (see {@link #V5}). */
     private static Result v4ToV5(Path dir, Function<String, InputStream> resources)
             throws IOException {
-        return upgrade(dir, resources, 4, "migration/v4/", "", V5);
+        return upgrade(dir, resources, 4, "migration/v4/", "migration/v5/", V5);
+    }
+
+    // ---- step 5 to 6 ----------------------------------------------------------------------
+
+    /** The target is the bundled default (empty prefix), with the 0.4.2 rules (see {@link #V6}). */
+    private static Result v5ToV6(Path dir, Function<String, InputStream> resources)
+            throws IOException {
+        return upgrade(dir, resources, 5, "migration/v5/", "", V6);
+    }
+
+    private static final Rules V6 = new Rules(ConfigMigration::v6Config, null);
+
+    /**
+     * 0.4.2: chat-format.public follows the generic rule (replaced while it still equals the 0.4.1
+     * default, kept otherwise); this hook only adds the log line for either case.
+     */
+    private static void v6Config(Ctx c) {
+        String key = CHAT_FORMAT_PUBLIC;
+        if (!c.user().contains(key)) return;
+        Object old = c.user().get(key);
+        Object now = c.newDef().get(key);
+        if (Objects.equals(old, now)) return;
+        if (Objects.equals(old, c.oldDef().get(key))) {
+            c.notes()
+                    .add(
+                            key
+                                    + " was the 0.4.1 default, replaced with the new default: '"
+                                    + now
+                                    + "'");
+        } else {
+            c.notes()
+                    .add(
+                            key
+                                    + " is customized, kept: '"
+                                    + old
+                                    + "' (the new default is '"
+                                    + now
+                                    + "')");
+        }
     }
 
     /** Heading of the knowledge.md block that 0.4.0 adds. */
@@ -229,9 +305,6 @@ public final class ConfigMigration {
     }
 
     private static final Rules V5 = new Rules(ConfigMigration::v5Config, ConfigMigration::v5Text);
-
-    /** The key whose value 0.4.1 always replaces. */
-    private static final String CHAT_FORMAT_PUBLIC = "chat-format.public";
 
     /**
      * 0.4.1: chat-format.public is always replaced by the new default (the old value is in the
