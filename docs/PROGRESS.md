@@ -93,3 +93,5 @@ Scope: (1) persona.md = user's version 853ebf4 plus three v4 parts (indented exa
 Orchestrator decisions: persona merge keeps the user's sentences ("Sprüche nimmst du locker ...", "Weißt du es nicht, sag das.") and inserts the two v4 sentences next to them; v4's insult examples ("fick dich", "bist du dumm") are not taken (not in the list, the user's "du bist so ein noob" stays). persona.md.bak-v4 is written whenever 4->5 replaces persona.md, also when it was the unchanged v4 default (user's wording "die alte als persona.md.bak-v4").
 
 - [x] persona.md merged by orchestrator from 853ebf4 (sha256 3ab6fe2e…), no " / " left; core prompt v5 in scratchpad (sha256 554953d1…)
+- [x] Implementation items 2-5 (phase-implementer): ec4ccd1, 440 tests, E2E 84/84. Paper API reads/writes config.yml as UTF-8 (javap), SnakeYAML allowUnicode default true (badge written literally), ConfigMigration/PluginState now read with explicit UTF-8, recording via ReplyDispatcher onLineSent, a skipping retry is logged as outcome skip
+- [ ] Review (phase-reviewer running)
