@@ -100,3 +100,9 @@ Orchestrator decisions: persona merge keeps the user's sentences ("Sprüche nimm
 - [x] Release v0.4.1 with ClaudeChat-0.4.1.jar (run 47719933984 green on first attempt, sha256 76ef066c…a8adcfb2)
 - [x] E2E with the released jar on a fresh Paper 26.3 server: 2x 84/84, no brokoli5191 stack frames, console shows the bold red [ᴀɪ] badge and gray name
 - [x] Upgrade test 0.4.0 -> 0.4.1 on a real server (custom chat-format.public, v4 persona and prompt): config-version 4 -> 5, bak-v4 written, chat-format.public replaced with the old value quoted in the log, persona.md replaced with persona.md.bak-v4, system-prompt v5, ᴀɪ literal UTF-8 in config.yml (no \u escape), second start changes nothing
+
+## fix-8 (0.4.2)
+
+Scope: chat-format.public default "&8&l[&c&lᴀɪ&8&l] &7{name} &8» &f{message}" (brackets dark gray bold, tag red bold, name gray, "»" dark gray, message white, measured against the LuckPerms rank screenshot), migration 5->6 (config-version 6) replaces chat-format.public only if it still equals the 0.4.1 default, otherwise keeps it and says so in the log.
+
+- [ ] Implementation (phase-implementer running)
