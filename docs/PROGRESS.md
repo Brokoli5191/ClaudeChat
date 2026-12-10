@@ -119,4 +119,5 @@ Scope (user request): a command that blocks Claude for all players, and a comman
 
 Orchestrator decisions: `/claudechat lock all` (nobody, admins included), `/claudechat lock players` (everyone except members of `lock.exempt-groups`, default `["admin"]`), `/claudechat unlock`; admin permission; persisted across restart and reload. Group membership via `player.hasPermission("group." + name)` (LuckPerms developer wiki: "checking for group membership can be most easily achieved using hasPermission checks"), no hard LuckPerms dependency; whether inherited groups count is not confirmed by the docs -> TESTPLAN item. Locked senders behave like `/claudechat block`: chat trigger and conversation window silently ignored, /msg and /r get a grey message (new `messages.locked`). Running requests finish. Version 0.5.0 (new feature), config-version 7.
 
-- [ ] Implementation (phase-implementer running)
+- [x] Implementation (phase-implementer): f684930, 462 tests, E2E 99/99. Lock state in SQLite table settings, check right after the per-player block/use check and before cooldown, ChatHost.isInGroup via group.<name>, migration/v6 from c32f640, step 6->7 generic overlay
+- [ ] Review (phase-reviewer running)
