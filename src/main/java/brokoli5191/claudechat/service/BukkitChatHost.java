@@ -1,9 +1,12 @@
 package brokoli5191.claudechat.service;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
+import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
@@ -19,10 +22,22 @@ public final class BukkitChatHost implements ChatHost {
     private record Simulated(String name, CommandSender console) {}
 
     private final Plugin plugin;
+    private final Supplier<? extends Collection<? extends Audience>> onlinePlayers;
+    private final Supplier<? extends Audience> console;
     private final Map<UUID, Simulated> simulated = new ConcurrentHashMap<>();
 
     public BukkitChatHost(Plugin plugin) {
+        this(plugin, Bukkit::getOnlinePlayers, Bukkit::getConsoleSender);
+    }
+
+    /** Test seam: the audiences that receive public lines. */
+    BukkitChatHost(
+            Plugin plugin,
+            Supplier<? extends Collection<? extends Audience>> onlinePlayers,
+            Supplier<? extends Audience> console) {
         this.plugin = plugin;
+        this.onlinePlayers = onlinePlayers;
+        this.console = console;
     }
 
     /** The fixed id of a simulated player with this name. */
@@ -88,7 +103,12 @@ public final class BukkitChatHost implements ChatHost {
 
     @Override
     public void broadcast(Component message) {
-        Bukkit.broadcast(message);
+        // Not Bukkit.broadcast(Component): that one only reaches holders of the permission
+        // bukkit.broadcast.user and fires BroadcastMessageEvent, so players without the Bukkit
+        // default (or a plugin cancelling the event) never saw Claude. Like normal chat, a public
+        // line goes to every online player and the console, unfiltered. Main thread only.
+        for (Audience a : onlinePlayers.get()) a.sendMessage(message);
+        console.get().sendMessage(message);
     }
 
     @Override

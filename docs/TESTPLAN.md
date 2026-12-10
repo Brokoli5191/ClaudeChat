@@ -216,3 +216,7 @@ Automatisch geprüft: `ChatServiceTest` (Sperre, Ausnahmegruppen, Fenster, laufe
 - [ ] Ein Spieler mit offenem Gesprächsfenster (Claude hat ihm gerade geantwortet) schreibt nach `lock all` ohne Triggerwort weiter: still ignoriert. Nach `/claudechat unlock` antwortet Claude im selben Fenster, wenn es noch offen ist.
 - [ ] Die Sperre überlebt einen Serverneustart und `/claudechat reload` (`/claudechat status` zeigt sie danach noch an). Nach `/claudechat unlock` und einem Neustart ist sie aus.
 - [ ] Update einer echten 0.4.2-Installation (nur das Jar tauschen): Im Log steht einmal "Upgraded config.yml from version 6 to 7", `config.yml.bak-v6` liegt daneben, `config-version: 7`, `lock.exempt-groups: ["admin"]` und `messages.locked` stehen in der Datei, eigene Werte sind unverändert. Zweiter Start: keine Migrationsmeldung.
+
+## fix-9 (0.5.1)
+
+- [ ] Ein normaler Spieler ohne Op und ohne `bukkit.broadcast.user` sieht Claudes öffentliche Antwort im Chat (nicht nur der Spieler, der geschrieben hat).

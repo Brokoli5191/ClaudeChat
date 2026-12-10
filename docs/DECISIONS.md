@@ -267,3 +267,9 @@ Nur die Namenszeile ändert sich: "- Address players by name only when it makes 
 - Eigene Entscheidung: Ein simulierter Name ohne echten Spieler hat keine Berechtigungen außer `claudechat.use`, ist also in keiner Gruppe und unter `lock players` nie ausgenommen. Das E2E nutzt das (kein Admin-Fall im E2E, der ist im TESTPLAN).
 - Eigene Entscheidung: Die Bestätigung an den Absender ist fester deutscher Text ("Claude ist jetzt gesperrt: alle gesperrt außer Gruppen: admin." / "Claude ist wieder entsperrt."), nicht konfigurierbar, wie bei `block`. Das Log bekommt eine englische Zeile ("Lock set to players by <Absender>.").
 
+
+## fix-9 / Spec 2.2: Öffentliche Zeilen direkt an alle Spieler (Entscheidung des Orchestrators)
+
+- Ursache: `BukkitChatHost.broadcast` rief `Bukkit.broadcast(Component)` auf. Dessen Standardimplementierung ist `broadcast(message, "bukkit.broadcast.user")`, CraftServer sendet dann nur an Berechtigungsabonnenten, die `bukkit.broadcast.user` haben (nach einem `BroadcastMessageEvent`). Spieler ohne diese Bukkit-Standardberechtigung (zum Beispiel LuckPerms ohne Bukkit-Defaults oder ein negierter Knoten) sahen Claudes Zeilen nie, Ops schon. Das E2E sah nur die Konsole, die die Berechtigung immer hat.
+- Entscheidung: Öffentliche Zeilen gehen direkt an `Bukkit.getOnlinePlayers()` und den Konsolen-Sender, ohne Berechtigungsfilter und ohne `BroadcastMessageEvent` (ein Plugin, das das Event abbricht, hätte denselben Effekt). Systemmeldungen und Flüstern bleiben privat. Weitere `broadcast`-Aufrufe gibt es im Code nicht.
+- Eigene Entscheidung: `BukkitChatHost` bekommt zum Testen zwei Lieferanten (Spieler, Konsole) als paketprivaten Konstruktor.

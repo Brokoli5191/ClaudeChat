@@ -89,6 +89,7 @@ Echte Spieler schicken Antwort und Kommentar getrennt, also etwa „auf höhe 15
 
 ### 2.2 Öffentlich
 
+- **Zustellung (fix-9):** Öffentliche Zeilen (Modell-, Pool- und „tippt noch“-Zeilen, alles über `ChatHost.broadcast`) gehen direkt an jeden online Spieler (`Bukkit.getOnlinePlayers()`) und an die Konsole, wie normaler Chat, ohne Berechtigungsfilter und ohne `BroadcastMessageEvent`. `Bukkit.broadcast(Component)` ist verboten: es sendet nur an Inhaber von `bukkit.broadcast.user` und kann per Event gefiltert oder abgebrochen werden. Nur Main-Thread.
 - Am Server läuft **LPC (LuckPerms Chat)**. LPC formatiert nur Nachrichten echter Spieler, Claude baut die Zeile deshalb selbst nach einer Vorlage aus der config.
 - **Vorlagen-Syntax wie bei LPC**, damit sich das LPC-Format eins zu eins hinüberkopieren lässt:
   - Legacy-Farbcodes `&0`–`&f` und Formatcodes `&k`, `&l`, `&m`, `&n`, `&o`, `&r`
@@ -125,7 +126,7 @@ Laut Persona nutzt Claude das so gut wie nie.
 
 ### 2.4 Systemmeldungen vs. Rolle
 
-- **Betriebsmeldungen** gehen nie als `<Claude>` raus, sondern nur an den anfragenden Spieler, grau als Systemtext. Das betrifft:
+- **Betriebsmeldungen** gehen nie als `<Claude>` raus und nie an den Broadcast (siehe 2.2, Zustellung), sondern nur an den anfragenden Spieler, grau als Systemtext. Das betrifft:
   - offline
   - Budget erreicht
   - Fehler
