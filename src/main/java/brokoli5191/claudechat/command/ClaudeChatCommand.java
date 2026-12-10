@@ -11,6 +11,7 @@ import brokoli5191.claudechat.mood.MoodService;
 import brokoli5191.claudechat.service.ChatService;
 import brokoli5191.claudechat.service.ConversationWindows;
 import brokoli5191.claudechat.service.DiagnosticsService;
+import brokoli5191.claudechat.service.LockMode;
 import brokoli5191.claudechat.service.MemoryService;
 import brokoli5191.claudechat.service.PlayerNames;
 import brokoli5191.claudechat.storage.SQLiteStorage;
@@ -151,6 +152,18 @@ public final class ClaudeChatCommand {
                                                                         c.getSource(),
                                                                         StringArgumentType.getString(c, "player"),
                                                                         this::unblock))))
+                .then(
+                        literal("lock", ADMIN)
+                                .then(
+                                        literal("all", ADMIN)
+                                                .executes(c -> run(c.getSource(), sd -> lock(sd, LockMode.ALL))))
+                                .then(
+                                        literal("players", ADMIN)
+                                                .executes(
+                                                        c -> run(c.getSource(), sd -> lock(sd, LockMode.PLAYERS)))))
+                .then(
+                        literal("unlock", ADMIN)
+                                .executes(c -> run(c.getSource(), sd -> lock(sd, LockMode.OFF))))
                 .then(literal("mood", ADMIN).executes(c -> run(c.getSource(), this::mood)))
                 .then(literal("reload", ADMIN).executes(c -> run(c.getSource(), this::reload)))
                 .then(literal("debug", ADMIN).executes(c -> run(c.getSource(), this::debug)))
@@ -325,7 +338,29 @@ public final class ClaudeChatCommand {
                         + (client.thinkingFallbackActive() ? "adaptive (Fallback)" : "aus"),
                 "Websuche: " + search,
                 "API: " + (errors.isEmpty() ? "keine Fehler seit dem Start" : "letzter Fehler " + errors.get(0)),
-                "Budget heute: " + budget);
+                "Budget heute: " + budget,
+                "Sperre: " + memory.lockMode().describe(cfg.lock().exemptGroups()));
+    }
+
+    /** {@code lock all}, {@code lock players} and {@code unlock}: switches the mode, also when already locked. */
+    private void lock(CommandSender sender, LockMode mode) {
+        List<String> exempt = plugin.pluginConfig().lock().exemptGroups();
+        memory.setLock(mode)
+                .thenRun(
+                        () -> {
+                            plugin.getLogger()
+                                    .info(
+                                            "Lock set to "
+                                                    + mode.name().toLowerCase(Locale.ROOT)
+                                                    + " by "
+                                                    + sender.getName()
+                                                    + ".");
+                            send(
+                                    sender,
+                                    mode == LockMode.OFF
+                                            ? "Claude ist wieder entsperrt."
+                                            : "Claude ist jetzt gesperrt: " + mode.describe(exempt) + ".");
+                        });
     }
 
     private void resetSelf(CommandSender sender) {

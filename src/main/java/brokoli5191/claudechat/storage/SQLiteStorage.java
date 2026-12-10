@@ -71,6 +71,9 @@ public final class SQLiteStorage implements AutoCloseable {
                     "CREATE TABLE IF NOT EXISTS blocked ("
                             + "uuid TEXT PRIMARY KEY, name TEXT NOT NULL, blocked_at INTEGER NOT NULL)");
             st.execute(
+                    "CREATE TABLE IF NOT EXISTS settings ("
+                            + "key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+            st.execute(
                     "CREATE TABLE IF NOT EXISTS request_log ("
                             + "id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,"
                             + " uuid TEXT NOT NULL, name TEXT NOT NULL, channel TEXT NOT NULL,"
@@ -258,6 +261,28 @@ public final class SQLiteStorage implements AutoCloseable {
         try (PreparedStatement ps = connection.prepareStatement("DELETE FROM turns WHERE uuid = ?")) {
             ps.setString(1, player.toString());
             return ps.executeUpdate();
+        }
+    }
+
+    /** A stored setting, or null when it was never set. */
+    public String loadSetting(String key) throws SQLException {
+        try (PreparedStatement ps =
+                connection.prepareStatement("SELECT value FROM settings WHERE key = ?")) {
+            ps.setString(1, key);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+    public void saveSetting(String key, String value) throws SQLException {
+        try (PreparedStatement ps =
+                connection.prepareStatement(
+                        "INSERT INTO settings (key, value) VALUES (?, ?)"
+                                + " ON CONFLICT(key) DO UPDATE SET value = excluded.value")) {
+            ps.setString(1, key);
+            ps.setString(2, value);
+            ps.executeUpdate();
         }
     }
 

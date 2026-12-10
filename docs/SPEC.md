@@ -444,6 +444,10 @@ Ablauf: Entspricht **irgendeine** Zeile einer Modellantwort (nach Normalisieren,
   - `claudechat.admin`: Default `op`
   - `claudechat.bypass.cooldown`: Default `op`
 - `/claudechat block <Spieler>` und `unblock`, persistiert in SQLite. Beim Chat-Trigger werden Gesperrte still ignoriert, bei `/msg` bekommen sie eine graue Meldung.
+- **Globale Sperre** (0.5.0, `/claudechat lock all|players`, `unlock`): `ALL` sperrt jeden Absender, auch Admins. `PLAYERS` sperrt jeden, der nicht in einer Gruppe aus `lock.exempt-groups` (Default `["admin"]`) ist. Mitgliedschaft ist `player.hasPermission("group." + name)` je Name (LuckPerms-Gruppenknoten, Namen kleingeschrieben verglichen, keine Abhängigkeit zu LuckPerms, nur Main-Thread, hinter `ChatHost.isInGroup`). Ob geerbte Gruppen zählen, hängt von LuckPerms ab (TESTPLAN). Ein simulierter Name ohne echten Spieler (`/claudechat simulate`) ist in keiner Gruppe, also nie ausgenommen. Eine leere Liste sperrt unter `PLAYERS` alle. Der Zustand (`OFF`, `ALL`, `PLAYERS`) liegt in RAM und in der SQLite-Tabelle `settings` (Schlüssel `lock`), überlebt Neustart und `/claudechat reload`, Default nach frischer Installation `OFF`. Sperre und Einzelsperre (`block`) sind unabhängig, jede für sich sperrt.
+  - **Reihenfolge der Prüfungen** (`ChatService.handleOnMain`): 1. Einzelsperre oder fehlendes `claudechat.use` (`messages.blocked` bei `/msg` und `/r`), 2. globale Sperre (`messages.locked`, grau, bei `/msg` und `/r`), 3. Cooldown, 4. In-flight ("tippt noch"), 5. Budget, 6. Key, Laune, Slot. Im öffentlichen Chat wird bei 1 und 2 still ignoriert, ohne Cooldown, Würfeln oder Budget.
+  - **Gesprächsfenster:** Eine `CONTINUE`-Nachricht eines gesperrten Absenders wird still ignoriert, das Fenster bleibt offen (es läuft normal ab). Die Prüfung liegt in `startFollowUp` neben der Einzelsperre: auch gesammelte Nachrichten (Spec 3.5), die erst nach der Sperre an die Reihe kommen, werden verworfen wie bei einem gesperrten Spieler.
+  - Anfragen, die schon laufen, werden normal zu Ende geführt und zugestellt. Admin-Befehle (`status`, `usage`, `reset`, `block`, `reload`, `debug`, `mood`, `simulate`, `lock`, `unlock`) laufen unabhängig von der Sperre.
 - Request-Log in SQLite: Zeit, UUID, Name, Kanal, Modus, Anfrage, Token, Suchen, Kosten. Aufbewahrung 30 Tage.
 - **Keine** inhaltliche Filterung oder Umschreibung von Spielernachrichten vor dem API-Aufruf, insbesondere keine Filterung von Altersangaben.
 
@@ -455,12 +459,15 @@ Brigadier über `getLifecycleManager()` und `LifecycleEvents.COMMANDS`, mit Tab-
 
 | Command | Recht | Funktion |
 |---|---|---|
-| `/claudechat status` | use | Plugin-, Key- und API-Status, Modell, Budget heute |
+| `/claudechat status` | use | Plugin-, Key- und API-Status, Modell, Budget heute, Sperre (aus, alle, Spieler mit den ausgenommenen Gruppen) |
 | `/claudechat reset` | use | eigenen Verlauf löschen, Flag (Ablehnung/Weiterverweis) und Gesprächsfenster auch |
 | `/claudechat usage` | use | eigene Requests und Token heute bzw. gesamt |
 | `/claudechat usage all` | admin | alle Spieler, Kosten heute bzw. 30 Tage |
 | `/claudechat reset <Spieler>` | admin | Verlauf eines Spielers löschen |
 | `/claudechat block <Spieler>` / `unblock` | admin | Sperre |
+| `/claudechat lock all` | admin | globale Sperre: niemand spricht mit Claude, Admins auch nicht. Bei laufender Sperre wechselt der Befehl den Modus |
+| `/claudechat lock players` | admin | globale Sperre für alle außer Mitglieder der Gruppen aus `lock.exempt-groups` |
+| `/claudechat unlock` | admin | Sperre aufheben |
 | `/claudechat mood` | admin | Flags (Ablehnung/Weiterverweis), Refuse-Cooldowns, offene Gesprächsfenster mit Zugzahl und Restsekunden, Moduszähler heute (inklusive `continue`, dazu die Skips), Rollenausfälle heute |
 | `/claudechat reload` | admin | config, `persona.md`, `knowledge.md`, `refusals.txt`, `redirects.txt`, Key |
 | `/claudechat debug` | admin | in-flight, Semaphore, Latenzen, Flags und offene Gesprächsfenster, letzte Fehler, DB-Größe |
@@ -470,7 +477,7 @@ Brigadier über `getLifecycleManager()` und `LifecycleEvents.COMMANDS`, mit Tab-
 ## 11. config.yml (Defaults)
 
 ```yaml
-config-version: 6             # used by the upgrade migration, do not change
+config-version: 7             # used by the upgrade migration, do not change
 bot-name: "Claude"
 model: "claude-sonnet-5-5"
 # Cheaper alternative: Claude Haiku 5.5. Replace the model line above and the pricing block
@@ -572,6 +579,11 @@ pricing:                   # USD, Sonnet 5.5, prompts up to 100k tokens (Dec 202
   cache-write-per-mtok: 2.50
   web-search-per-1000: 10.0
 
+lock:
+  # LuckPerms group names that may still talk to Claude under "/claudechat lock players".
+  # Membership is checked with the permission node group.<name>. Case-insensitive.
+  exempt-groups: ["admin"]
+
 request-log-days: 30
 system-prompt: |
   ...core prompt from section 5.1...
@@ -582,13 +594,15 @@ messages:
   cooldown: "Kurz warten, {seconds}s."
   budget: "Claude hat für heute Feierabend."
   error: "Da ist was schiefgelaufen, versuch's nochmal."
+  blocked: "Claude spricht nicht mit dir."
+  locked: "Claude ist gerade gesperrt."
 ```
 
 ### Upgrade von älteren Versionen
 
 `saveResource` überschreibt nie, ein Server, der von 0.1.x aktualisiert, würde sonst mit den alten Defaults weiterlaufen (alter Systemprompt ohne `CONTINUE`/`<<skip>>`, alte Chancen, alte Persona). Deshalb gibt es die Migration `ConfigMigration`, die im gemeinsamen Ladepfad (`PluginState.load`) läuft, also beim Start und bei `/claudechat reload` (dort abseits des Main-Threads), und idempotent ist.
 
-- Die `config.yml` trägt den Schlüssel `config-version` (aktuell `5`). Fehlt er, gilt die Datei als Version 1. Die Migration läuft Schritt für Schritt (1→2, 2→3, 3→4, später 4→5 usw., jeder Schritt eine eigene kleine Einheit, eine Version-1-Config geht in einem Ladevorgang durch alle, jeder Schritt mit eigener Sicherung) bis zur aktuellen Version. Das Ziel jedes Schritts ist der Default seiner Version (`migration/vN/`), nur der letzte Schritt zielt auf den mitgelieferten Default. Eine fehlende, kaputte oder neuere Datei wird nicht angefasst.
+- Die `config.yml` trägt den Schlüssel `config-version` (aktuell `7`). Fehlt er, gilt die Datei als Version 1. Die Migration läuft Schritt für Schritt (1→2, 2→3, 3→4, später 4→5 usw., jeder Schritt eine eigene kleine Einheit, eine Version-1-Config geht in einem Ladevorgang durch alle, jeder Schritt mit eigener Sicherung) bis zur aktuellen Version. Das Ziel jedes Schritts ist der Default seiner Version (`migration/vN/`), nur der letzte Schritt zielt auf den mitgelieferten Default. Eine fehlende, kaputte oder neuere Datei wird nicht angefasst.
 - **Schritt 1→2, `config.yml`:** Zuerst Sicherung als `config.yml.bak-v1` (eine vorhandene Sicherung wird nie überschrieben). Dann wird die neue Default-Datei (mit Kommentaren) als Grundlage genommen und jeder Wert des Nutzers darübergelegt, der vom Default von 0.1.3 abweicht und in Version 2 noch existiert. Werte, die dem alten Default entsprechen, bekommen den neuen Default (der Systemprompt wird als geparster String verglichen, Listen als Ganzes). Entfernte Schlüssel (`mood.force-yield-after`, `mood.sulk-timeout-minutes`) entfallen, neue (`conversation.*`, `config-version`) kommen dazu, unbekannte Zusatzschlüssel des Nutzers bleiben. Die Defaults von 0.1.3 liegen als Ressource unter `migration/v1/`. Zielstand dieses Schritts ist der Default von 0.2.x (`migration/v2/`), nicht der aktuelle.
 - **Schritt 1→2, Textdateien** (`persona.md`, `knowledge.md`, `refusals.txt`, `redirects.txt`), jeweils im Vergleich mit dem Default von 0.1.3:
   - Ist die Datei byteidentisch mit dem alten Default und der neue Default ist anders: sie wird durch den neuen Default ersetzt.
@@ -609,6 +623,7 @@ messages:
   - `knowledge.md`, `refusals.txt`, `redirects.txt` sind in v4 und v5 gleich: nichts zu tun.
   - Die `config.yml` wird als UTF-8 gelesen und geschrieben, „ᴀɪ“ bleibt wörtlich in der Datei.
 - **Schritt 5→6** (0.4.2): Sicherung `config.yml.bak-v5`, alter Stand ist der Default von 0.4.1 (`migration/v5/`, Kopie aus Release 0.4.1; Schritt 4→5 zielt jetzt auf `migration/v5/`), neuer Stand der mitgelieferte Default. Nur `chat-format.public` ändert sich (Format siehe 2.2). Ist es noch der 0.4.1-Default `&c&l[ᴀɪ] &7{name} &7» &f{message}`, wird es der neue Default, Log: `chat-format.public was the 0.4.1 default, replaced with the new default: '...'`. Hat der Nutzer es geändert, bleibt es, Log: `chat-format.public is customized, kept: '...' (the new default is '...')`. Persona, Prompt und Textdateien sind in v5 und v6 gleich (allgemeine Regel, nichts zu tun). Bei einer Kette ab 4 setzt Schritt 4→5 immer den 0.4.1-Default, Schritt 5→6 hebt genau diesen Wert an; das Log fasst beides zu einer Zeile zusammen (`chat-format.public replaced with the new default: '<neu>', old value: '<vor 4→5>' (also in config.yml.bak-v4)`), ohne „customized, kept“.
+- **Schritt 6→7** (0.5.0): Sicherung `config.yml.bak-v6`, alter Stand ist der Default von 0.4.2 (`migration/v6/`, Kopie aus Release 0.4.2; Schritt 5→6 zielt jetzt auf `migration/v6/` statt auf den mitgelieferten Default), neuer Stand der mitgelieferte Default. Nur die allgemeine Regel: die neuen Schlüssel `lock.exempt-groups` und `messages.locked` kommen mit ihren Defaults (und dem Kommentar) dazu, alle Werte des Nutzers bleiben, die Textdateien sind in v6 und v7 gleich. Kein Eingriff in `chat-format.public`.
 - Nach einer Migration steht eine kurze Zusammenfassung im Log: Schlüssel mit neuem Default, entfernte, hinzugefügte, behaltene eigene Werte und je Textdatei ersetzt, mit Warnung behalten oder unverändert. Läuft keine Migration, wird nichts zusätzlich geloggt.
 
 Ab 100.000 Token Prompt-Länge gelten bei Haiku 5.5 die fünffachen Preise. Unsere Prompts liegen weit darunter. Schätzt der `PromptBuilder` (Zeichen ÷ 3) einen Prompt trotzdem auf über 50.000 Token, wird der älteste Verlauf gekürzt, bis er darunter liegt.

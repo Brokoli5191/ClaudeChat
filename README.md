@@ -59,12 +59,15 @@ Beim ersten Start mit der neuen Version aktualisiert das Plugin die Dateien in `
 
 | Befehl | Recht | Funktion |
 |---|---|---|
-| `/claudechat status` | `claudechat.use` | Key, Modell, API-Status, Budget heute |
+| `/claudechat status` | `claudechat.use` | Key, Modell, API-Status, Budget heute, Sperre |
 | `/claudechat reset` | `claudechat.use` | eigenen Verlauf löschen |
 | `/claudechat usage` | `claudechat.use` | eigene Anfragen und Token |
 | `/claudechat usage all` | `claudechat.admin` | Kosten pro Spieler |
 | `/claudechat reset <Spieler>` | `claudechat.admin` | Verlauf eines Spielers löschen |
 | `/claudechat block <Spieler>`, `unblock` | `claudechat.admin` | Spieler sperren |
+| `/claudechat lock all` | `claudechat.admin` | Claude für alle sperren, auch für Admins |
+| `/claudechat lock players` | `claudechat.admin` | Claude für alle sperren außer Mitglieder der Gruppen aus `lock.exempt-groups` (Standard `admin`, LuckPerms-Gruppennamen) |
+| `/claudechat unlock` | `claudechat.admin` | Sperre aufheben (die Sperre bleibt über Neustart und Reload bestehen) |
 | `/claudechat mood` | `claudechat.admin` | Laune-Zustände und Zähler |
 | `/claudechat reload` | `claudechat.admin` | config, Texte und Key neu laden |
 | `/claudechat debug` | `claudechat.admin` | in-flight, Auslastung, Fehler, Latenz |

@@ -26,7 +26,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 public final class ConfigMigration {
 
     /** The config-version of the bundled config.yml. */
-    public static final int CURRENT = 6;
+    public static final int CURRENT = 7;
 
     /** The key whose value 0.4.1 always replaces and 0.4.2 replaces while it is the 0.4.1 default. */
     private static final String CHAT_FORMAT_PUBLIC = "chat-format.public";
@@ -51,7 +51,8 @@ public final class ConfigMigration {
                     ConfigMigration::v2ToV3,
                     ConfigMigration::v3ToV4,
                     ConfigMigration::v4ToV5,
-                    ConfigMigration::v5ToV6);
+                    ConfigMigration::v5ToV6,
+                    ConfigMigration::v6ToV7);
 
     private static final List<String> TEXT_FILES =
             List.of("persona.md", "knowledge.md", "refusals.txt", "redirects.txt");
@@ -178,7 +179,18 @@ public final class ConfigMigration {
     /** The target is the bundled default (empty prefix), with the 0.4.2 rules (see {@link #V6}). */
     private static Result v5ToV6(Path dir, Function<String, InputStream> resources)
             throws IOException {
-        return upgrade(dir, resources, 5, "migration/v5/", "", V6);
+        return upgrade(dir, resources, 5, "migration/v5/", "migration/v6/", V6);
+    }
+
+    // ---- step 6 to 7 ----------------------------------------------------------------------
+
+    /**
+     * The target is the bundled default (empty prefix). 0.5.0 only adds {@code lock.exempt-groups}
+     * and {@code messages.locked}; the generic overlay brings them in and keeps every user value.
+     */
+    private static Result v6ToV7(Path dir, Function<String, InputStream> resources)
+            throws IOException {
+        return upgrade(dir, resources, 6, "migration/v6/", "", Rules.STANDARD);
     }
 
     private static final Rules V6 = new Rules(ConfigMigration::v6Config, null);

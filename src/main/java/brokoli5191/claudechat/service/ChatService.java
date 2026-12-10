@@ -225,6 +225,14 @@ public final class ChatService {
             }
             return;
         }
+        // The global lock comes right after the per-player block (spec 9): same silence in public
+        // chat, its own grey notice for /msg and /r.
+        if (isLocked(id)) {
+            if (request.channel() == Channel.PRIVATE) {
+                systemMessage(request, config.get().messages().locked());
+            }
+            return;
+        }
         boolean bypass = host.hasPermission(id, "claudechat.bypass.cooldown");
         int wait = limits.cooldownRemaining(id, bypass);
         if (wait > 0) {
@@ -261,6 +269,23 @@ public final class ChatService {
             log.warning("Could not handle request: " + e);
             systemMessage(request, config.get().messages().error());
         }
+    }
+
+    /**
+     * Main thread only. Whether the global lock (spec 9) turns this player away: always under
+     * {@code ALL}, under {@code PLAYERS} unless they are in one of the configured exempt groups.
+     * Group names are compared lowercased.
+     */
+    boolean isLocked(UUID id) {
+        return switch (memory.lockMode()) {
+            case OFF -> false;
+            case ALL -> true;
+            case PLAYERS ->
+                    config.get().lock().exemptGroups().stream()
+                            .map(g -> g.strip().toLowerCase(java.util.Locale.ROOT))
+                            .filter(g -> !g.isEmpty())
+                            .noneMatch(g -> host.isInGroup(id, g));
+        };
     }
 
     /** Frees the player's in-flight slot, once, however often it is called. */
@@ -348,6 +373,7 @@ public final class ChatService {
         try {
             if (memory.isBlocked(id)
                     || !host.hasPermission(id, USE_PERMISSION)
+                    || isLocked(id)
                     || usage.blocked()
                     || !client.hasKey()
                     || !limits.tryAcquireGlobal()) {

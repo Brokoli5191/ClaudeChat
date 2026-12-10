@@ -27,6 +27,7 @@ public record PluginConfig(
         PublicContext publicContext,
         Limits limits,
         Pricing pricing,
+        Lock lock,
         int requestLogDays,
         String systemPrompt,
         Messages messages) {
@@ -102,6 +103,8 @@ public record PluginConfig(
         }
     }
 
+    public record Lock(List<String> exemptGroups) {}
+
     public record Messages(
             List<String> typing,
             String offline,
@@ -110,6 +113,7 @@ public record PluginConfig(
             String budget,
             String error,
             String blocked,
+            String locked,
             String msgUsage,
             String budgetAdmin) {}
 
@@ -239,6 +243,7 @@ public record PluginConfig(
                             price("pricing.cache-read-per-mtok"),
                             price("pricing.cache-write-per-mtok"),
                             price("pricing.web-search-per-1000")),
+                    new Lock(strings("lock.exempt-groups")),
                     integer("request-log-days"),
                     str("system-prompt"),
                     new Messages(
@@ -249,6 +254,7 @@ public record PluginConfig(
                             str("messages.budget"),
                             str("messages.error"),
                             str("messages.blocked"),
+                            str("messages.locked"),
                             str("messages.msg-usage"),
                             str("messages.budget-admin")));
         }

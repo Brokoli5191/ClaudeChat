@@ -165,6 +165,32 @@ public final class MemoryService implements AutoCloseable {
                         });
     }
 
+    /** Key of the lock mode in the settings table. */
+    static final String LOCK_KEY = "lock";
+
+    private volatile LockMode lockMode = LockMode.OFF;
+
+    /** Loads the persisted lock mode into RAM. Call once at startup, next to {@link #loadBlocked}. */
+    public CompletableFuture<Void> loadLock() {
+        return call("read the lock", s -> s.loadSetting(LOCK_KEY), (String) null)
+                .thenAccept(v -> lockMode = LockMode.parse(v));
+    }
+
+    /** The current lock mode. Reads RAM only, safe on the main thread. */
+    public LockMode lockMode() {
+        return lockMode;
+    }
+
+    /** Sets the lock at once in RAM, persists asynchronously (survives restart and reload). */
+    public CompletableFuture<Void> setLock(LockMode mode) {
+        lockMode = mode;
+        return call(
+                "store the lock", s -> {
+                    s.saveSetting(LOCK_KEY, mode.name());
+                    return null;
+                }, null);
+    }
+
     /** Whether the player is blocked. Reads RAM only, safe on the main thread. */
     public boolean isBlocked(UUID player) {
         return blocked.containsKey(player);

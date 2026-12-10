@@ -93,7 +93,7 @@ class ConfigMigrationTest {
         assertFalse(y.contains("mood.sulk-timeout-minutes"));
         assertEquals(60, y.getInt("conversation.window-seconds"));
         assertEquals(8, y.getInt("conversation.max-turns"));
-        assertEquals(6, y.getInt("config-version"));
+        assertEquals(7, y.getInt("config-version"));
         assertEquals(v2.get("redirect.targets"), y.get("redirect.targets"));
 
         // Backup of the user's file, byte for byte.
@@ -249,6 +249,8 @@ class ConfigMigrationTest {
         assertEquals(5, YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(
                 res("migration/v5/config.yml"), StandardCharsets.UTF_8)).getInt("config-version"));
         assertEquals(6, YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(
+                res("migration/v6/config.yml"), StandardCharsets.UTF_8)).getInt("config-version"));
+        assertEquals(7, YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(
                 res("config.yml"), StandardCharsets.UTF_8)).getInt("config-version"));
     }
 
@@ -267,7 +269,7 @@ class ConfigMigrationTest {
         assertEquals(bundledFormat(), y.getString("chat-format.public"));
         assertEquals(v3.getString("system-prompt"), y.getString("system-prompt"));
         assertTrue(y.getString("system-prompt").contains("Numbers as digits"));
-        assertEquals(6, y.getInt("config-version"));
+        assertEquals(7, y.getInt("config-version"));
         assertTrue(Files.exists(dir.resolve("config.yml.bak-v2")));
         assertTrue(Files.exists(dir.resolve("config.yml.bak-v3")));
         assertFalse(Files.exists(dir.resolve("config.yml.bak-v1")));
@@ -318,7 +320,7 @@ class ConfigMigrationTest {
         Files.writeString(dir.resolve("persona.md"), "mein eigener text\n");
         ConfigMigration.Result r = migrate();
         YamlConfiguration y = config();
-        assertEquals(6, y.getInt("config-version"));
+        assertEquals(7, y.getInt("config-version"));
         assertEquals(bundledFormat(), y.getString("chat-format.public"));
         assertTrue(y.getString("system-prompt").contains("Numbers as digits"));
         assertTrue(Files.readString(dir.resolve("config.yml.bak-v4")).contains("&6<{name}> &f{message}"));
@@ -426,7 +428,7 @@ class ConfigMigrationTest {
         YamlConfiguration bundled = YamlConfiguration.loadConfiguration(
                 new java.io.InputStreamReader(res("config.yml"), StandardCharsets.UTF_8));
 
-        assertEquals(6, y.getInt("config-version"));
+        assertEquals(7, y.getInt("config-version"));
         assertEquals("claude-sonnet-5-5", y.getString("model"));
         assertEquals(2.0, y.getDouble("pricing.input-per-mtok"));
         assertEquals(10.0, y.getDouble("pricing.output-per-mtok"));
@@ -570,7 +572,7 @@ class ConfigMigrationTest {
     void theOlderInstallsEndAtV6WithEveryBackup() throws Exception {
         // 0.1.3
         ConfigMigration.migrate(dir, ConfigMigrationTest::res);
-        assertEquals(6, config().getInt("config-version"));
+        assertEquals(7, config().getInt("config-version"));
         for (int v = 1; v <= 4; v++) assertTrue(Files.exists(dir.resolve("config.yml.bak-v" + v)), "0.1.3 bak-v" + v);
         assertEquals("claude-sonnet-5-5", config().getString("model"));
         // 0.2.1
@@ -578,7 +580,7 @@ class ConfigMigrationTest {
         Files.write(two.resolve("config.yml"), bytes("migration/v2/config.yml"));
         for (String t : TEXT) Files.write(two.resolve(t), bytes("migration/v2/" + t));
         ConfigMigration.migrate(two, ConfigMigrationTest::res);
-        assertEquals(6, YamlConfiguration.loadConfiguration(two.resolve("config.yml").toFile()).getInt("config-version"));
+        assertEquals(7, YamlConfiguration.loadConfiguration(two.resolve("config.yml").toFile()).getInt("config-version"));
         assertFalse(Files.exists(two.resolve("config.yml.bak-v1")));
         assertTrue(Files.exists(two.resolve("config.yml.bak-v2")));
         assertTrue(Files.exists(two.resolve("config.yml.bak-v3")));
@@ -590,7 +592,7 @@ class ConfigMigrationTest {
     void the030ChainEndsAtV6WithBackupsV3AndV4() throws Exception {
         installV3();
         migrate();
-        assertEquals(6, config().getInt("config-version"));
+        assertEquals(7, config().getInt("config-version"));
         assertTrue(Files.exists(dir.resolve("config.yml.bak-v3")));
         assertTrue(Files.exists(dir.resolve("config.yml.bak-v4")));
         assertFalse(Files.exists(dir.resolve("config.yml.bak-v2")));
@@ -721,7 +723,7 @@ class ConfigMigrationTest {
         ConfigMigration.Result r = migrate();
         YamlConfiguration y = config();
 
-        assertEquals(6, y.getInt("config-version"));
+        assertEquals(7, y.getInt("config-version"));
         assertEquals("&8&l[&c&l" + BADGE + "&8&l] &7{name} &8\u00bb &f{message}", y.getString("chat-format.public"));
         assertEquals("&d[von {name}] &f{message}", y.getString("chat-format.whisper-incoming"), "whisper formats stay");
         assertEquals(golden().stripTrailing(), y.getString("system-prompt").stripTrailing(), "unchanged prompt becomes v5");
@@ -868,7 +870,7 @@ class ConfigMigrationTest {
         byte[] v5Config = Files.readAllBytes(dir.resolve("config.yml"));
         ConfigMigration.Result r = migrate();
         YamlConfiguration y = config();
-        assertEquals(6, y.getInt("config-version"));
+        assertEquals(7, y.getInt("config-version"));
         assertEquals(V6_FORMAT, y.getString("chat-format.public"));
         assertArrayEquals(v5Config, Files.readAllBytes(dir.resolve("config.yml.bak-v5")));
         assertFalse(Files.exists(dir.resolve("config.yml.bak-v4")), "only the 5 to 6 step ran");
@@ -902,7 +904,7 @@ class ConfigMigrationTest {
         editConfig("whisper-incoming: \"\"", "whisper-incoming: \"&d[von {name}] &f{message}\"");
         ConfigMigration.Result r = migrate();
         YamlConfiguration y = config();
-        assertEquals(6, y.getInt("config-version"));
+        assertEquals(7, y.getInt("config-version"));
         assertEquals("&6<{name}> &f{message}", y.getString("chat-format.public"));
         assertEquals("&d[von {name}] &f{message}", y.getString("chat-format.whisper-incoming"));
         assertTrue(Files.readString(dir.resolve("config.yml.bak-v5")).contains("&6<{name}>"));
@@ -925,7 +927,7 @@ class ConfigMigrationTest {
         editConfig(V4_PUBLIC, "public: \"&6<{name}> &f{message}\"");
         ConfigMigration.Result r = migrate();
         assertEquals(V6_FORMAT, config().getString("chat-format.public"));
-        for (int v = 4; v <= 5; v++) assertTrue(Files.exists(dir.resolve("config.yml.bak-v" + v)), "bak-v" + v);
+        for (int v = 4; v <= 6; v++) assertTrue(Files.exists(dir.resolve("config.yml.bak-v" + v)), "bak-v" + v);
         assertTrue(Files.readString(dir.resolve("config.yml.bak-v5")).contains(V5_FORMAT.substring(0, 12)));
         assertTrue(Files.readString(dir.resolve("config.yml.bak-v4")).contains("&6<{name}>"));
         String log = String.join("\n", r.infos());
@@ -936,17 +938,82 @@ class ConfigMigrationTest {
         for (String t : TEXT) Files.write(three.resolve(t), bytes("migration/v3/" + t));
         ConfigMigration.migrate(three, ConfigMigrationTest::res);
         YamlConfiguration y3 = YamlConfiguration.loadConfiguration(three.resolve("config.yml").toFile());
-        assertEquals(6, y3.getInt("config-version"));
+        assertEquals(7, y3.getInt("config-version"));
         assertEquals(V6_FORMAT, y3.getString("chat-format.public"));
-        for (int v = 3; v <= 5; v++) assertTrue(Files.exists(three.resolve("config.yml.bak-v" + v)), "0.3.0 bak-v" + v);
+        for (int v = 3; v <= 6; v++) assertTrue(Files.exists(three.resolve("config.yml.bak-v" + v)), "0.3.0 bak-v" + v);
         // 0.1.3 (the default fixture)
         Path one = Files.createTempDirectory(dir, "v1");
         Files.write(one.resolve("config.yml"), bytes("migration/v1/config.yml"));
         for (String t : TEXT) Files.write(one.resolve(t), bytes("migration/v1/" + t));
         ConfigMigration.migrate(one, ConfigMigrationTest::res);
         YamlConfiguration y1 = YamlConfiguration.loadConfiguration(one.resolve("config.yml").toFile());
-        assertEquals(6, y1.getInt("config-version"));
+        assertEquals(7, y1.getInt("config-version"));
         assertEquals(V6_FORMAT, y1.getString("chat-format.public"));
-        for (int v = 1; v <= 5; v++) assertTrue(Files.exists(one.resolve("config.yml.bak-v" + v)), "0.1.3 bak-v" + v);
+        for (int v = 1; v <= 6; v++) assertTrue(Files.exists(one.resolve("config.yml.bak-v" + v)), "0.1.3 bak-v" + v);
+    }
+
+    // ---- step 6 to 7 (0.5.0) ---------------------------------------------------------------
+
+    private void installV6() throws Exception {
+        Files.write(dir.resolve("config.yml"), bytes("migration/v6/config.yml"));
+        for (String t : TEXT) Files.write(dir.resolve(t), bytes("migration/v6/" + t));
+    }
+
+    @Test
+    void theShippedV6FilesAreTheRelease042Defaults() throws Exception {
+        YamlConfiguration v6 = YamlConfiguration.loadConfiguration(new java.io.InputStreamReader(
+                res("migration/v6/config.yml"), StandardCharsets.UTF_8));
+        assertEquals(6, v6.getInt("config-version"));
+        assertEquals(V6_FORMAT, v6.getString("chat-format.public"));
+        assertFalse(v6.contains("lock.exempt-groups"));
+        assertFalse(v6.contains("messages.locked"));
+        for (String t : TEXT) assertArrayEquals(bytes(t), bytes("migration/v6/" + t), t + " is identical in v6 and v7");
+    }
+
+    @Test
+    void aReal042InstallGetsTheLockKeysAndKeepsEverythingElse() throws Exception {
+        installV6();
+        editConfig("cooldown-seconds: 5", "cooldown-seconds: 9");
+        byte[] v6Config = Files.readAllBytes(dir.resolve("config.yml"));
+        ConfigMigration.Result r = migrate();
+        YamlConfiguration y = config();
+        assertEquals(7, y.getInt("config-version"));
+        assertEquals(List.of("admin"), y.getStringList("lock.exempt-groups"));
+        assertEquals("Claude ist gerade gesperrt.", y.getString("messages.locked"));
+        assertEquals(9, y.getInt("limits.cooldown-seconds"), "custom value kept");
+        assertEquals(V6_FORMAT, y.getString("chat-format.public"));
+        assertArrayEquals(v6Config, Files.readAllBytes(dir.resolve("config.yml.bak-v6")));
+        assertFalse(Files.exists(dir.resolve("config.yml.bak-v5")), "only the 6 to 7 step ran");
+        for (String t : TEXT) assertArrayEquals(bytes(t), Files.readAllBytes(dir.resolve(t)), t);
+        String log = String.join("\n", r.infos());
+        assertTrue(log.contains("version 6 to 7"), log);
+        assertTrue(log.contains("lock.exempt-groups") && log.contains("messages.locked"), log);
+        assertTrue(r.warnings().isEmpty(), r.warnings().toString());
+        // the comment of the new block arrives with the default
+        assertTrue(Files.readString(dir.resolve("config.yml")).contains("LuckPerms group names"));
+
+        java.util.Map<String, byte[]> before = snapshot();
+        ConfigMigration.Result again = migrate();
+        assertTrue(again.infos().isEmpty() && again.warnings().isEmpty());
+        java.util.Map<String, byte[]> after = snapshot();
+        assertEquals(before.keySet(), after.keySet());
+        for (String n : before.keySet()) assertArrayEquals(before.get(n), after.get(n), n);
+    }
+
+    @Test
+    void a042InstallWithOwnLockKeysAlreadyThereKeepsThem() throws Exception {
+        installV6();
+        Files.writeString(dir.resolve("config.yml"),
+                Files.readString(dir.resolve("config.yml")) + "\nlock:\n  exempt-groups: [\"owner\", \"mod\"]\n");
+        migrate();
+        assertEquals(List.of("owner", "mod"), config().getStringList("lock.exempt-groups"));
+    }
+
+    @Test
+    void theLoadedConfigOfAMigrated042InstallHasTheLockSettings() throws Exception {
+        installV6();
+        var loaded = PluginState.load(dir, ConfigMigrationTest::res, k -> null, "26.3", true);
+        assertEquals(List.of("admin"), loaded.state().config().lock().exemptGroups());
+        assertEquals("Claude ist gerade gesperrt.", loaded.state().config().messages().locked());
     }
 }

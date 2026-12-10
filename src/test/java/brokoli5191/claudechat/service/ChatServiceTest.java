@@ -2332,4 +2332,232 @@ class ChatServiceTest {
         settle();
         assertEquals(2, api.requests.size(), "forgotten on quit, no retry");
     }
+
+    // ---- global lock (0.5.0, spec 9) --------------------------------------------------------
+
+    private void makeAdmin(UUID who, String group) {
+        host.permissions.put(who, Set.of("group." + group));
+    }
+
+    private void assertTurnedAway(UUID who) throws Exception {
+        int before = api.requests.size();
+        say(who, "claude hallo");
+        ask(who, Channel.PRIVATE, Q);
+        settle();
+        assertEquals(before, api.requests.size(), "no model call");
+    }
+
+    @Test
+    void lockAllBlocksEverybodyAdminsToo() throws Exception {
+        start();
+        makeAdmin(max, "admin");
+        memory.setLock(LockMode.ALL).join();
+        say(max, "claude hallo");
+        say(anna, "claude hallo");
+        settle();
+        assertTrue(api.requests.isEmpty());
+        assertTrue(host.broadcasts.isEmpty(), "chat trigger is silent");
+        assertTrue(host.toPlayers.isEmpty());
+        ask(max, Channel.PRIVATE, Q);
+        ask(anna, Channel.PRIVATE, Q);
+        settle();
+        assertTrue(api.requests.isEmpty());
+        assertEquals(List.of(config.messages().locked()), greyNotices(max));
+        assertEquals(List.of(config.messages().locked()), greyNotices(anna));
+        assertEquals(0, limits.cooldownRemaining(max, false), "no cooldown started");
+    }
+
+    @Test
+    void lockPlayersBlocksNormalPlayersAndLetsExemptGroupMembersThrough() throws Exception {
+        start();
+        makeAdmin(max, "admin");
+        memory.setLock(LockMode.PLAYERS).join();
+        dice.rolls.add(0.9);
+        api.willReturn(reply("jo"));
+        say(max, "claude hallo");
+        say(anna, "claude hallo");
+        settle();
+        assertEquals(1, api.requests.size(), "only the admin reached the model");
+        assertEquals(List.of("jo"), publicLines());
+        ask(anna, Channel.PRIVATE, Q);
+        settle();
+        assertEquals(List.of(config.messages().locked()), greyNotices(anna));
+        assertEquals(1, api.requests.size());
+    }
+
+    @Test
+    void exemptGroupNamesAreCaseInsensitive() throws Exception {
+        overrides.set("lock.exempt-groups", List.of("Admin", " MOD "));
+        start();
+        makeAdmin(max, "admin");
+        makeAdmin(anna, "mod");
+        memory.setLock(LockMode.PLAYERS).join();
+        assertFalse(chat.isLocked(max));
+        assertFalse(chat.isLocked(anna));
+        UUID eva = UUID.randomUUID();
+        host.online.put(eva, "Eva");
+        assertTrue(chat.isLocked(eva));
+    }
+
+    @Test
+    void anEmptyExemptListBlocksEverybodyUnderLockPlayers() throws Exception {
+        overrides.set("lock.exempt-groups", List.of());
+        start();
+        makeAdmin(max, "admin");
+        memory.setLock(LockMode.PLAYERS).join();
+        assertTrue(chat.isLocked(max));
+        assertTrue(chat.isLocked(anna));
+    }
+
+    @Test
+    void unlockRestoresAnswers() throws Exception {
+        start();
+        memory.setLock(LockMode.ALL).join();
+        assertTurnedAway(max);
+        memory.setLock(LockMode.OFF).join();
+        dice.rolls.add(0.9);
+        api.willReturn(reply("wieder da"));
+        say(max, "claude hallo");
+        settle();
+        assertEquals(List.of("wieder da"), publicLines());
+    }
+
+    @Test
+    void switchingTheModeWhileLockedTakesEffect() throws Exception {
+        start();
+        makeAdmin(max, "admin");
+        memory.setLock(LockMode.ALL).join();
+        assertTrue(chat.isLocked(max));
+        memory.setLock(LockMode.PLAYERS).join();
+        assertFalse(chat.isLocked(max));
+        assertTrue(chat.isLocked(anna));
+    }
+
+    @Test
+    void lockAndPerPlayerBlockAreIndependent() throws Exception {
+        start();
+        memory.block(max, "Max").join();
+        memory.setLock(LockMode.ALL).join();
+        memory.setLock(LockMode.OFF).join();
+        assertTurnedAway(max);
+        assertTrue(memory.isBlocked(max), "unlock does not touch the block list");
+        memory.unblock(max).join();
+        memory.setLock(LockMode.ALL).join();
+        memory.block(anna, "Anna").join();
+        memory.unblock(anna).join();
+        assertTrue(chat.isLocked(anna), "unblock does not lift the lock");
+    }
+
+    @Test
+    void followUpsInAnOpenWindowAreIgnoredSilentlyAndTheWindowStaysOpen() throws Exception {
+        start();
+        openWindow(max);
+        memory.setLock(LockMode.ALL).join();
+        say(max, "und weiter");
+        settle();
+        assertEquals(1, api.requests.size(), "no CONTINUE request");
+        assertEquals(List.of("hi"), publicLines());
+        assertTrue(host.toPlayers.stream().noneMatch(sent -> sent.plain().equals(config.messages().locked())));
+        assertTrue(windows.isOpen(max), "the window is not closed");
+        memory.setLock(LockMode.OFF).join();
+        api.willReturn(reply("ok"));
+        say(max, "und weiter");
+        settle();
+        assertEquals(2, api.requests.size(), "the window works again after unlock");
+    }
+
+    @Test
+    void collectedFollowUpsAreDiscardedWhenTheLockComesMeanwhile() throws Exception {
+        start();
+        CompletableFuture<ApiResult> held = holdFirstContinue();
+        say(max, "eins");
+        host.runMainTasks();
+        memory.setLock(LockMode.ALL).join();
+        held.complete(reply("na gut"));
+        settle();
+        assertEquals(2, api.requests.size(), "the collected batch was dropped");
+        assertTrue(limits.inFlightPlayers().isEmpty());
+        assertEquals(List.of("hi", "na gut"), publicLines(), "the request in flight was delivered");
+    }
+
+    @Test
+    void aRequestInFlightFinishesNormallyAfterTheLock() throws Exception {
+        start();
+        dice.rolls.add(0.9);
+        CompletableFuture<ApiResult> held = api.willHold();
+        say(max, "claude hallo");
+        awaitUntil(() -> api.requests.size() == 1);
+        memory.setLock(LockMode.ALL).join();
+        held.complete(reply("fertig"));
+        settle();
+        assertEquals(List.of("fertig"), publicLines());
+        assertEquals(List.of("ANSWER/ok"), logRows());
+    }
+
+    @Test
+    void theLockSurvivesARestartAndAReload() throws Exception {
+        start();
+        memory.setLock(LockMode.PLAYERS).join();
+        memory.close();
+        // New process: a fresh MemoryService on the same database starts with the stored mode.
+        try (MemoryService again =
+                new MemoryService(new SQLiteStorage(dir.resolve("history.db")), config::memory, warnings::add)) {
+            assertEquals(LockMode.OFF, again.lockMode(), "nothing loaded yet");
+            again.loadLock().join();
+            assertEquals(LockMode.PLAYERS, again.lockMode());
+            again.setLock(LockMode.OFF).join();
+        }
+        try (MemoryService third =
+                new MemoryService(new SQLiteStorage(dir.resolve("history.db")), config::memory, warnings::add)) {
+            third.loadLock().join();
+            assertEquals(LockMode.OFF, third.lockMode());
+        }
+        memory = new MemoryService(new SQLiteStorage(dir.resolve("history.db")), config::memory, warnings::add);
+    }
+
+    @Test
+    void aFreshDatabaseIsNotLockedAndAnUnknownValueMeansOff() throws Exception {
+        start();
+        memory.loadLock().join();
+        assertEquals(LockMode.OFF, memory.lockMode());
+        storage.saveSetting(MemoryService.LOCK_KEY, "garbage");
+        memory.loadLock().join();
+        assertEquals(LockMode.OFF, memory.lockMode());
+    }
+
+    @Test
+    void aReloadedConfigChangesTheExemptGroupsAtOnce() throws Exception {
+        start();
+        makeAdmin(max, "staff");
+        memory.setLock(LockMode.PLAYERS).join();
+        assertTrue(chat.isLocked(max), "staff is not exempt by default");
+        overrides.set("lock.exempt-groups", List.of("staff"));
+        config = PluginConfig.from(overrides, defaultsForTest());
+        assertFalse(chat.isLocked(max), "the supplier is read per check");
+    }
+
+    @Test
+    void statusTextNamesTheModeAndTheExemptGroups() {
+        assertEquals("aus", LockMode.OFF.describe(List.of("admin")));
+        assertEquals("alle gesperrt (auch Admins)", LockMode.ALL.describe(List.of("admin")));
+        assertEquals("alle gesperrt außer Gruppen: admin, mod", LockMode.PLAYERS.describe(List.of("admin", "mod")));
+        assertEquals("alle gesperrt außer Gruppen: keine", LockMode.PLAYERS.describe(List.of()));
+        assertEquals(LockMode.PLAYERS, LockMode.parse(" players "));
+        assertEquals(LockMode.OFF, LockMode.parse(null));
+    }
+
+    private YamlConfiguration defaultsForTest() throws Exception {
+        YamlConfiguration defaults = new YamlConfiguration();
+        try (var r =
+                new InputStreamReader(
+                        ChatServiceTest.class.getResourceAsStream("/config.yml"), StandardCharsets.UTF_8)) {
+            defaults.load(r);
+        }
+        for (String key : defaults.getConfigurationSection("pricing").getKeys(false)) {
+            if (!overrides.contains("pricing." + key)) {
+                overrides.set("pricing." + key, defaults.get("pricing." + key));
+            }
+        }
+        return defaults;
+    }
 }

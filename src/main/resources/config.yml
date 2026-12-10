@@ -1,4 +1,4 @@
-config-version: 6             # used by the upgrade migration, do not change
+config-version: 7             # used by the upgrade migration, do not change
 bot-name: "Claude"
 model: "claude-sonnet-5-5"
 # Cheaper alternative: Claude Haiku 5.5. Replace the model line above and the pricing block
@@ -100,6 +100,11 @@ pricing:                   # USD, Sonnet 5.5, prompts up to 100k tokens (Dec 202
   cache-write-per-mtok: 2.50
   web-search-per-1000: 10.0
 
+lock:
+  # LuckPerms group names that may still talk to Claude under "/claudechat lock players".
+  # Membership is checked with the permission node group.<name>. Case-insensitive.
+  exempt-groups: ["admin"]
+
 request-log-days: 30
 system-prompt: |
   You are Claude, a player on a small Minecraft Java Edition survival server running version {server_version}. You chat with a few friends in the in-game chat. Your personality and style are defined in the persona section below. Stay in character.
@@ -137,5 +142,6 @@ messages:
   budget: "Claude hat für heute Feierabend."
   error: "Da ist was schiefgelaufen, versuch's nochmal."
   blocked: "Claude spricht nicht mit dir."
+  locked: "Claude ist gerade gesperrt."
   msg-usage: "Verwendung: /msg Claude <Nachricht>"
   budget-admin: "ClaudeChat: Tagesbudget erreicht ({spent} von {limit} USD). Anfragen sind bis Mitternacht gesperrt."

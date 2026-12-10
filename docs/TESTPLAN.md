@@ -204,3 +204,15 @@ Automatisch geprüft: `ChatTemplateTest` (Farben und Fett je Segment), `ConfigMi
 - [ ] Die Zeile von Claude neben die eines Spielers mit LuckPerms-Rang halten: "[" und "]" dunkelgrau und fett, "ᴀɪ" rot und fett, "Claude" grau ohne Fett, "»" dunkelgrau ohne Fett, die Nachricht weiß. Gleiche Abstände, gleiche Farben, kein sichtbarer Unterschied zum Rang-Spieler.
 - [ ] Update einer echten 0.4.1-Installation (nur das Jar tauschen): Im Log steht einmal "Upgraded config.yml from version 5 to 6", `config.yml.bak-v5` liegt daneben, `config-version: 6`, `chat-format.public` ist der neue Standard (ᴀɪ und » als Zeichen in der Datei). Zweiter Start: keine Migrationsmeldung.
 - [ ] Update einer 0.4.1-Installation mit eigenem `chat-format.public`: Das Format bleibt, im Log steht "chat-format.public is customized, kept: ... (the new default is ...)".
+
+## Feature lock (0.5.0): globale Sperre, Migration 6→7
+
+Automatisch geprüft: `ChatServiceTest` (Sperre, Ausnahmegruppen, Fenster, laufende Anfragen, Persistenz), `ConfigMigrationTest` (Schritt 6→7, Ketten) und `tools/e2e/run_e2e.py` (`lock all`, `unlock`, `lock players`, Neustart). Offen sind die Punkte mit echtem LuckPerms und echtem Client.
+
+- [ ] Mit `/claudechat lock players`: Ein Mitglied der LuckPerms-Gruppe `admin` schreibt `claude hallo` und bekommt eine Antwort.
+- [ ] Dasselbe mit einem Spieler, dessen Gruppe nur von `admin` erbt (zum Beispiel `owner` mit `inheritance admin`): Antwortet Claude? Ergebnis notieren. Zählen geerbte Gruppen nicht, muss die Gruppe in `lock.exempt-groups` stehen.
+- [ ] Ein normaler Spieler schreibt `claude hallo`: keine Antwort, keine Meldung. `/msg Claude hallo` und `/r` bringen die graue Zeile "Claude ist gerade gesperrt.".
+- [ ] Mit `/claudechat lock all` bekommt auch das Admin-Mitglied keine Antwort, `/msg Claude` zeigt die graue Sperrzeile. `/claudechat status`, `usage`, `mood` funktionieren weiter.
+- [ ] Ein Spieler mit offenem Gesprächsfenster (Claude hat ihm gerade geantwortet) schreibt nach `lock all` ohne Triggerwort weiter: still ignoriert. Nach `/claudechat unlock` antwortet Claude im selben Fenster, wenn es noch offen ist.
+- [ ] Die Sperre überlebt einen Serverneustart und `/claudechat reload` (`/claudechat status` zeigt sie danach noch an). Nach `/claudechat unlock` und einem Neustart ist sie aus.
+- [ ] Update einer echten 0.4.2-Installation (nur das Jar tauschen): Im Log steht einmal "Upgraded config.yml from version 6 to 7", `config.yml.bak-v6` liegt daneben, `config-version: 7`, `lock.exempt-groups: ["admin"]` und `messages.locked` stehen in der Datei, eigene Werte sind unverändert. Zweiter Start: keine Migrationsmeldung.

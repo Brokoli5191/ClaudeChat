@@ -507,6 +507,41 @@ def main():
     key_file.write_text(DUMMY_KEY_TWO + "\n", encoding="utf-8")
     reload_cfg(srv)
 
+    # ---- global lock (0.5.0), done as Lena so Max's history stays as the restart check expects -------------------------------------
+    def lock_cmd(text, expect):
+        since = srv.mark()
+        srv.cmd(text)
+        return srv.wait_for(expect, since=since, timeout=10) is not None
+
+    check("lock all: confirmation", lock_cmd("claudechat lock all", r"Claude ist jetzt gesperrt: alle gesperrt \(auch Admins\)"))
+    since = srv.mark()
+    srv.cmd("claudechat status")
+    check("status shows the lock", srv.wait_for(r"Sperre: alle gesperrt \(auch Admins\)", since=since, timeout=10) is not None)
+    n0 = len(state.snapshot())
+    _, lines = say(srv, "Lena", "public", "claude hallo lock all", settle=2.0)
+    check("lock all: a public trigger makes no model call and no chat line",
+          len(state.snapshot()) == n0 and not any(PREFIX.strip() in l for _, l in lines), str(len(state.snapshot()) - n0))
+    _, lines = say(srv, "Lena", "private", "claude hallo lock all", expect=r"Claude ist gerade gesperrt\.", settle=1.0)
+    check("lock all: a private message makes no model call and gets the locked line",
+          len(state.snapshot()) == n0 and any("Claude ist gerade gesperrt." in l for _, l in lines))
+    check("unlock: confirmation", lock_cmd("claudechat unlock", r"Claude ist wieder entsperrt"))
+    n0 = len(state.snapshot())
+    say(srv, "Lena", "public", "claude hallo nach unlock", expect=r"Claude \u00bb nervst", settle=0.5)
+    check("unlock: Claude answers again", len(state.snapshot()) == n0 + 1)
+    check("lock players: confirmation", lock_cmd("claudechat lock players", r"Claude ist jetzt gesperrt: alle gesperrt au\u00dfer Gruppen: admin"))
+    n0 = len(state.snapshot())
+    _, lines = say(srv, "Lena", "public", "claude hallo lock players", settle=2.0)
+    check("lock players: a simulated (not exempt) player is blocked in public chat",
+          len(state.snapshot()) == n0 and not any(PREFIX.strip() in l for _, l in lines))
+    _, lines = say(srv, "Lena", "private", "claude hallo lock players", expect=r"Claude ist gerade gesperrt\.", settle=1.0)
+    check("lock players: and told privately", len(state.snapshot()) == n0 and any("Claude ist gerade gesperrt." in l for _, l in lines))
+    check("unlock again: confirmation", lock_cmd("claudechat unlock", r"Claude ist wieder entsperrt"))
+    n0 = len(state.snapshot())
+    say(srv, "Lena", "public", "claude und wieder", expect=r"Claude \u00bb nervst", settle=0.5)
+    check("unlock again: answers again", len(state.snapshot()) == n0 + 1)
+    # The lock survives the restart below: set it last, lift it right after boot 2 starts.
+    check("lock players (kept over the restart)", lock_cmd("claudechat lock players", r"Claude ist jetzt gesperrt"))
+
     # ---- plugin errors in the log ---------------------------------------------------------------
     all_lines = [l for _, l in srv.after(0)]
     traces = [l for l in all_lines if re.search(r"brokoli5191", l) and re.search(r"\tat |Exception|Error", l)]
@@ -519,6 +554,15 @@ def main():
     # ---- restart: history survives -------------------------------------------------------------
     srv2 = boot("boot 2")
     n0 = len(state.snapshot())
+    since = srv2.mark()
+    srv2.cmd("claudechat status")
+    check("restart: the lock is still 'players'", srv2.wait_for(r"Sperre: alle gesperrt au\u00dfer Gruppen: admin", since=since, timeout=10) is not None)
+    _, lines = say(srv2, "Max", "private", "claude hallo nach restart", expect=r"Claude ist gerade gesperrt\.", settle=1.0)
+    check("restart: a locked player makes no model call and gets the locked line",
+          len(state.snapshot()) == n0 and any("Claude ist gerade gesperrt." in l for _, l in lines))
+    since = srv2.mark()
+    srv2.cmd("claudechat unlock")
+    check("restart: unlock", srv2.wait_for(r"Claude ist wieder entsperrt", since=since, timeout=10) is not None)
     say(srv2, "Max", "private", "claude was hab ich dich gefragt", expect=r"nervst", settle=0.5)
     new = state.snapshot()[n0:]
     msgs = new[0]["body"]["messages"] if new else []

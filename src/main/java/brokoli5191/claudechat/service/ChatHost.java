@@ -23,6 +23,14 @@ public interface ChatHost {
 
     boolean hasPermission(UUID player, String permission);
 
+    /**
+     * Whether the player is a member of the permission group (LuckPerms: the node
+     * {@code group.<name>}, spec 9). No dependency on LuckPerms. Simulated players are in no group.
+     */
+    default boolean isInGroup(UUID player, String group) {
+        return hasPermission(player, "group." + group);
+    }
+
     /** Names of everyone who is online. */
     List<String> onlineNames();
 

@@ -117,6 +117,7 @@ public final class ClaudeChatPlugin extends JavaPlugin {
                 new ConversationWindows(() -> pluginConfig().conversation(), clock);
         LimitService limits = new LimitService(() -> pluginConfig().limits(), clock);
         memory.loadBlocked();
+        memory.loadLock();
         memory.cleanupEmptyPairs();
         DiagnosticsService diagnostics = new DiagnosticsService(clock, usage::zone);
         AnthropicClient client =
