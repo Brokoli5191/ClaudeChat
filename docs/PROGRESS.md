@@ -112,3 +112,11 @@ Scope: chat-format.public default "&8&l[&c&lᴀɪ&8&l] &7{name} &8» &f{message}
 - [x] Release v0.4.2 with ClaudeChat-0.4.2.jar (run 47723882162 green on first attempt, sha256 6b1a138e…acbf7f450)
 - [x] E2E with the released jar on a fresh Paper 26.3 server: 2x 84/84, no brokoli5191 stack frames, console shows bold dark gray brackets, bold red tag, gray name, dark gray "»"
 - [x] Upgrade test 0.4.1 -> 0.4.2 on a real server (0.4.1 default format): config-version 5 -> 6, bak-v5 written, chat-format.public replaced with the new default, no new persona backup, second start changes nothing
+
+## feature lock (0.5.0)
+
+Scope (user request): a command that blocks Claude for all players, and a command that blocks it only for players but not for the LuckPerms admin group, with the exempt groups configurable in config.yml; then release.
+
+Orchestrator decisions: `/claudechat lock all` (nobody, admins included), `/claudechat lock players` (everyone except members of `lock.exempt-groups`, default `["admin"]`), `/claudechat unlock`; admin permission; persisted across restart and reload. Group membership via `player.hasPermission("group." + name)` (LuckPerms developer wiki: "checking for group membership can be most easily achieved using hasPermission checks"), no hard LuckPerms dependency; whether inherited groups count is not confirmed by the docs -> TESTPLAN item. Locked senders behave like `/claudechat block`: chat trigger and conversation window silently ignored, /msg and /r get a grey message (new `messages.locked`). Running requests finish. Version 0.5.0 (new feature), config-version 7.
+
+- [ ] Implementation (phase-implementer running)
