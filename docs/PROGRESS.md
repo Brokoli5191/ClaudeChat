@@ -123,3 +123,6 @@ Orchestrator decisions: `/claudechat lock all` (nobody, admins included), `/clau
 - [x] Implementation (phase-implementer): f684930, 462 tests, E2E 99/99. Lock state in SQLite table settings, check right after the per-player block/use check and before cooldown, ChatHost.isInGroup via group.<name>, migration/v6 from c32f640, step 6->7 generic overlay
 - [x] Review (phase-reviewer): PASS, 462 tests, E2E 99/99, every API path checked for the lock (handleOnMain, startFollowUp incl. the pending-batch flush), 3 mutations caught. Nits: admin sees the confirmation even if saving to SQLite failed (same as block), E2E has no exempt player (unit tests only), lock reads OFF for a moment at startup until the async load finishes (same as blocks); reviewer did not run real old installs (covered by the orchestrator upgrade test)
 - [x] version=0.5.0, push session branch and main
+- [x] Release v0.5.0 with ClaudeChat-0.5.0.jar (run 48609906369 green on first attempt, sha256 f9780612…9c5515412)
+- [x] E2E with the released jar on a fresh Paper 26.3 server: 2x 99/99, no brokoli5191 stack frames
+- [x] Upgrade test 0.4.2 -> 0.5.0 on a real server: config-version 6 -> 7, bak-v6 written, lock.exempt-groups and messages.locked added, nothing else changed; `lock players` survives a restart, `unlock` clears it, second start changes nothing
