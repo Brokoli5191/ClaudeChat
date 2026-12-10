@@ -135,4 +135,8 @@ Cause (orchestrator, javap on paper-api 26.3 build 273): `BukkitChatHost.broadca
 
 Fix: public lines (model replies, pool lines, typing lines) are sent directly to every online player and the console, like normal chat, without the permission filter. System messages stay private (Spec 2.4). No config change, config-version stays 7.
 
-- [ ] Implementation (phase-implementer running)
+- [x] Implementation: 268d01c, build green with 463 tests, runServer smoke OK (Done, no brokoli5191 stack traces). No other broadcast call sites.
+- [ ] Review (phase-reviewer running)
+- [ ] Release 0.5.1
+- [ ] E2E with the published jar (2 runs)
+- [ ] Upgrade test 0.5.0 -> 0.5.1
