@@ -126,3 +126,13 @@ Orchestrator decisions: `/claudechat lock all` (nobody, admins included), `/clau
 - [x] Release v0.5.0 with ClaudeChat-0.5.0.jar (run 48609906369 green on first attempt, sha256 f9780612…9c5515412)
 - [x] E2E with the released jar on a fresh Paper 26.3 server: 2x 99/99, no brokoli5191 stack frames
 - [x] Upgrade test 0.4.2 -> 0.5.0 on a real server: config-version 6 -> 7, bak-v6 written, lock.exempt-groups and messages.locked added, nothing else changed; `lock players` survives a restart, `unlock` clears it, second start changes nothing
+
+## fix-9 (0.5.1)
+
+User report: Claude's public replies show up only for the player who wrote the message, not in the all-chat.
+
+Cause (orchestrator, javap on paper-api 26.3 build 273): `BukkitChatHost.broadcast` calls `Bukkit.broadcast(Component)`, whose default implementation is `broadcast(message, "bukkit.broadcast.user")`; CraftServer then sends only to permission subscribers that have `bukkit.broadcast.user` (and fires BroadcastMessageEvent). Players without that Bukkit default permission (for example a LuckPerms setup that doesn't apply Bukkit defaults, or a negated node) never see Claude's lines; ops/admins do. The E2E only sees the console, which always has it.
+
+Fix: public lines (model replies, pool lines, typing lines) are sent directly to every online player and the console, like normal chat, without the permission filter. System messages stay private (Spec 2.4). No config change, config-version stays 7.
+
+- [ ] Implementation (phase-implementer running)
