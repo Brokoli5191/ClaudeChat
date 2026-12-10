@@ -17,6 +17,7 @@ Orchestrator log. One line per step, newest phase last. Implementation by `phase
 | fix-7 | PASS | 440 | v0.4.1 |
 | fix-8 | PASS | 444 | v0.4.2 |
 | lock | PASS | 462 | v0.5.0 |
+| fix-9 | PASS | 463 | v0.5.1 |
 
 ## fix-2
 
@@ -136,7 +137,7 @@ Cause (orchestrator, javap on paper-api 26.3 build 273): `BukkitChatHost.broadca
 Fix: public lines (model replies, pool lines, typing lines) are sent directly to every online player and the console, like normal chat, without the permission filter. System messages stay private (Spec 2.4). No config change, config-version stays 7.
 
 - [x] Implementation: 268d01c, build green with 463 tests, runServer smoke OK (Done, no brokoli5191 stack traces). No other broadcast call sites.
-- [ ] Review (phase-reviewer running)
+- [x] Review: PASS (nits: fully qualified names in the test, null Plugin in the test, "main thread only" not enforced)
 - [ ] Release 0.5.1
 - [ ] E2E with the published jar (2 runs)
 - [ ] Upgrade test 0.5.0 -> 0.5.1
