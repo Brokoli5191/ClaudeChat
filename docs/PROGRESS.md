@@ -16,6 +16,7 @@ Orchestrator log. One line per step, newest phase last. Implementation by `phase
 | fix-6 | PASS | 416 | v0.4.0 |
 | fix-7 | PASS | 440 | v0.4.1 |
 | fix-8 | PASS | 444 | v0.4.2 |
+| lock | PASS | 462 | v0.5.0 |
 
 ## fix-2
 
@@ -120,4 +121,5 @@ Scope (user request): a command that blocks Claude for all players, and a comman
 Orchestrator decisions: `/claudechat lock all` (nobody, admins included), `/claudechat lock players` (everyone except members of `lock.exempt-groups`, default `["admin"]`), `/claudechat unlock`; admin permission; persisted across restart and reload. Group membership via `player.hasPermission("group." + name)` (LuckPerms developer wiki: "checking for group membership can be most easily achieved using hasPermission checks"), no hard LuckPerms dependency; whether inherited groups count is not confirmed by the docs -> TESTPLAN item. Locked senders behave like `/claudechat block`: chat trigger and conversation window silently ignored, /msg and /r get a grey message (new `messages.locked`). Running requests finish. Version 0.5.0 (new feature), config-version 7.
 
 - [x] Implementation (phase-implementer): f684930, 462 tests, E2E 99/99. Lock state in SQLite table settings, check right after the per-player block/use check and before cooldown, ChatHost.isInGroup via group.<name>, migration/v6 from c32f640, step 6->7 generic overlay
-- [ ] Review (phase-reviewer running)
+- [x] Review (phase-reviewer): PASS, 462 tests, E2E 99/99, every API path checked for the lock (handleOnMain, startFollowUp incl. the pending-batch flush), 3 mutations caught. Nits: admin sees the confirmation even if saving to SQLite failed (same as block), E2E has no exempt player (unit tests only), lock reads OFF for a moment at startup until the async load finishes (same as blocks); reviewer did not run real old installs (covered by the orchestrator upgrade test)
+- [x] version=0.5.0, push session branch and main
