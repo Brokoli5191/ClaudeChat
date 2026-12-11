@@ -138,6 +138,6 @@ Fix: public lines (model replies, pool lines, typing lines) are sent directly to
 
 - [x] Implementation: 268d01c, build green with 463 tests, runServer smoke OK (Done, no brokoli5191 stack traces). No other broadcast call sites.
 - [x] Review: PASS (nits: fully qualified names in the test, null Plugin in the test, "main thread only" not enforced)
-- [ ] Release 0.5.1
-- [ ] E2E with the published jar (2 runs)
-- [ ] Upgrade test 0.5.0 -> 0.5.1
+- [x] Release 0.5.1: main b213f95, run 48668833039 green, pre-release v0.5.1 with ClaudeChat-0.5.1.jar (sha256 e4a5158e070ae93c040379cfce26bc7cdb03d3e5960b05e3e954fa9420b02e3d)
+- [x] E2E with the published jar on a fresh Paper 26.3 server: 99/99 twice
+- [x] Upgrade test 0.5.0 -> 0.5.1 on the real test server: only the jar swapped, no migration (config-version stays 7), all files in plugins/ClaudeChat byte-identical after the first and second start, `/claudechat status` shows 0.5.1 and "Sperre: aus". Still open in TESTPLAN: a normal player without op sees Claude's public reply.
